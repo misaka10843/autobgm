@@ -1,12 +1,15 @@
 import type {
   ActivityLog,
   BangumiSubject,
+  CalendarDay,
   Config,
   DryRunItem,
   HealthResponse,
   LibraryRenameItem,
+  LocalEpisodeScan,
   MikanSearchItem,
   NotifierConfig,
+  RSSPreviewItem,
   Subscription,
   SubscriptionPayload,
   TasksStatusResponse,
@@ -67,6 +70,29 @@ export const api = {
     request<MikanSearchItem[]>(`/api/mikan/search?q=${encodeURIComponent(query)}`),
   searchBangumi: (query: string) =>
     request<BangumiSubject[]>(`/api/bangumi/search?q=${encodeURIComponent(query)}`),
+  getBangumiCalendar: () => request<CalendarDay[]>('/api/bangumi/calendar'),
+  resolveSubscription: (payload: Partial<SubscriptionPayload>) =>
+    request<Subscription>('/api/subscriptions/resolve', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  scanLocalEpisodes: (payload: {
+    title: string
+    year: string
+    season: number
+    season_offset: number
+    episode_type: string
+    rename_regex: string
+  }) =>
+    request<LocalEpisodeScan>('/api/subscriptions/scan-local', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  previewRSS: (rssUrl: string, renameRegex: string) =>
+    request<RSSPreviewItem[]>('/api/rss/preview', {
+      method: 'POST',
+      body: JSON.stringify({ rss_url: rssUrl, rename_regex: renameRegex }),
+    }),
 
   listTorrents: () => request<TorrentRecord[]>('/api/torrents'),
   listLogs: () => request<ActivityLog[]>('/api/logs'),

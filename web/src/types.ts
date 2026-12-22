@@ -24,6 +24,9 @@ export interface Subscription {
   rename_regex: string
   episode_offset: number
   season_offset: number
+  start_episode: number
+  skip_existing: boolean
+  air_weekday: number
   episode_type: EpisodeType
   poster_url: string
   enabled: boolean
@@ -52,6 +55,30 @@ export interface BangumiSubject {
   date: string
   year: string
   poster_url: string
+  air_weekday: number
+}
+
+export interface CalendarDay {
+  weekday: number
+  label: string
+  items: BangumiSubject[]
+}
+
+export interface RSSPreviewItem {
+  title: string
+  guid: string
+  season: number
+  episode: string
+  episode_num: number
+  pub_date: string
+}
+
+export interface LocalEpisodeScan {
+  folder: string
+  exists: boolean
+  episodes: number[]
+  max_episode: number
+  missing: number[]
 }
 
 export interface TorrentRecord {

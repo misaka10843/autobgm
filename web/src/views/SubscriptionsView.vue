@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   MoeBadge,
   MoeButton,
@@ -13,13 +13,40 @@ import {
   MoeSwitch,
   type MoeOption,
 } from '@moetopia/ui'
-import { Plus, Search, Pencil, Trash2, RefreshCw, ExternalLink } from '@lucide/vue'
+import {
+  Plus,
+  Search,
+  Pencil,
+  Trash2,
+  RefreshCw,
+  ExternalLink,
+  FolderSearch,
+  Sparkles,
+} from '@lucide/vue'
 import { api } from '../api'
 import { useToast } from '../composables/useToast'
-import type { BangumiSubject, EpisodeType, MikanSearchItem, Subscription, SubscriptionPayload } from '../types'
+import type {
+  BangumiSubject,
+  EpisodeType,
+  LocalEpisodeScan,
+  MikanSearchItem,
+  RSSPreviewItem,
+  Subscription,
+  SubscriptionPayload,
+} from '../types'
 import { errorMessage } from '../utils/format'
 
+const props = defineProps<{
+  initialMikanQuery?: string
+}>()
+
+const emit = defineEmits<{
+  consumedMikanQuery: []
+}>()
+
 const toast = useToast()
+
+const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
 const loading = ref(true)
 const subscriptions = ref<Subscription[]>([])
@@ -31,12 +58,14 @@ const mikanDialogOpen = ref(false)
 const mikanQuery = ref('')
 const mikanSearching = ref(false)
 const mikanResults = ref<MikanSearchItem[]>([])
-const subscribingUrl = ref<string | null>(null)
 
 // Manual / Edit dialog
 const editDialogOpen = ref(false)
 const editingId = ref<number | null>(null)
 const saving = ref(false)
+const resolving = ref(false)
+const scanningLocal = ref(false)
+const loadingPreview = ref(false)
 
 const form = reactive<{
   title: string
@@ -51,6 +80,9 @@ const form = reactive<{
   rename_regex: string
   episode_offset: number
   season_offset: number
+  start_episode: number
+  skip_existing: boolean
+  air_weekday: number
   episode_type: EpisodeType
   poster_url: string
   enabled: boolean
@@ -67,19 +99,158 @@ const form = reactive<{
   rename_regex: '',
   episode_offset: 0,
   season_offset: 0,
+  start_episode: 0,
+  skip_existing: true,
+  air_weekday: -1,
   episode_type: 'episode',
   poster_url: '',
   enabled: true,
 })
 
+const airWeekdayString = computed({
+  get: () => String(form.air_weekday),
+  set: (val: string) => {
+    const parsed = Number(val)
+    form.air_weekday = Number.isNaN(parsed) ? -1 : parsed
+  },
+})
+
+const weekdayOptions: MoeOption[] = [
+  { value: '-1', label: '未知' },
+  { value: '0', label: '周一' },
+  { value: '1', label: '周二' },
+  { value: '2', label: '周三' },
+  { value: '3', label: '周四' },
+  { value: '4', label: '周五' },
+  { value: '5', label: '周六' },
+  { value: '6', label: '周日' },
+]
+
 // Bangumi search helper inside edit dialog
 const bgmSearching = ref(false)
 const bgmResults = ref<BangumiSubject[]>([])
+
+// Live RSS preview & local scan state inside edit dialog
+const rssPreviewItems = ref<RSSPreviewItem[]>([])
+const rssPreviewError = ref('')
+const localScan = ref<LocalEpisodeScan | null>(null)
 
 const episodeTypeOptions: MoeOption[] = [
   { value: 'episode', label: 'TV 剧集 (episode)' },
   { value: 'movie', label: '剧场版 (movie)' },
 ]
+
+const filterRegexResult = computed(() => {
+  const raw = form.filter_regex.trim()
+  if (!raw) return { re: null as RegExp | null, error: '' }
+  try {
+    return { re: new RegExp(raw, 'i'), error: '' }
+  } catch (err) {
+    return { re: null, error: errorMessage(err) }
+  }
+})
+
+const excludeRegexResult = computed(() => {
+  const raw = form.exclude_regex.trim()
+  if (!raw) return { re: null as RegExp | null, error: '' }
+  try {
+    return { re: new RegExp(raw, 'i'), error: '' }
+  } catch (err) {
+    return { re: null, error: errorMessage(err) }
+  }
+})
+
+type PreviewStatus = 'matched' | 'excluded' | 'filtered' | 'skipped_start' | 'skipped_local'
+
+interface EvaluatedPreviewItem extends RSSPreviewItem {
+  status: PreviewStatus
+  effectiveEp: number
+}
+
+const evaluatedPreview = computed<EvaluatedPreviewItem[]>(() => {
+  const inc = filterRegexResult.value.re
+  const exc = excludeRegexResult.value.re
+  const localSet = new Set<number>(localScan.value?.episodes ?? [])
+  const offset = Number(form.episode_offset) || 0
+  const startEp = Number(form.start_episode) || 0
+
+  return rssPreviewItems.value.map((item) => {
+    const effectiveEp = item.episode_num >= 0 ? item.episode_num + offset : -1
+    let status: PreviewStatus = 'matched'
+
+    if (inc && !inc.test(item.title)) {
+      status = 'filtered'
+    } else if (exc && exc.test(item.title)) {
+      status = 'excluded'
+    } else if (effectiveEp >= 0 && startEp > 0 && effectiveEp <= startEp) {
+      status = 'skipped_start'
+    } else if (effectiveEp >= 0 && form.skip_existing && localSet.has(effectiveEp)) {
+      status = 'skipped_local'
+    }
+
+    return { ...item, status, effectiveEp }
+  })
+})
+
+const matchedCount = computed(
+  () => evaluatedPreview.value.filter((item) => item.status === 'matched').length,
+)
+
+function previewBadgeColor(status: PreviewStatus) {
+  switch (status) {
+    case 'matched':
+      return 'success'
+    case 'excluded':
+      return 'danger'
+    case 'skipped_start':
+    case 'skipped_local':
+      return 'info'
+    default:
+      return 'default'
+  }
+}
+
+function previewStatusLabel(status: PreviewStatus) {
+  switch (status) {
+    case 'matched':
+      return '将下载'
+    case 'excluded':
+      return '排除正则'
+    case 'filtered':
+      return '未匹配包含'
+    case 'skipped_start':
+      return '<=已下载'
+    case 'skipped_local':
+      return '本地已有'
+  }
+}
+
+function weekdayLabel(wd: number) {
+  return wd >= 0 && wd <= 6 ? WEEKDAY_LABELS[wd] : ''
+}
+
+function buildPayload(enabledOverride?: boolean): SubscriptionPayload {
+  return {
+    title: form.title.trim(),
+    year: form.year.trim(),
+    season: Number(form.season) || 1,
+    bangumi_id: Number(form.bangumi_id) || 0,
+    mikan_id: form.mikan_id.trim(),
+    rss_url: form.rss_url.trim(),
+    subgroup: form.subgroup.trim(),
+    filter_regex: form.filter_regex.trim(),
+    exclude_regex: form.exclude_regex.trim(),
+    rename_regex: form.rename_regex.trim(),
+    episode_offset: Number(form.episode_offset) || 0,
+    season_offset: Number(form.season_offset) || 0,
+    start_episode: Number(form.start_episode) || 0,
+    skip_existing: form.skip_existing,
+    air_weekday: form.air_weekday,
+    episode_type: form.episode_type,
+    poster_url: form.poster_url.trim(),
+    enabled: enabledOverride ?? form.enabled,
+  }
+}
 
 function resetForm() {
   editingId.value = null
@@ -95,10 +266,16 @@ function resetForm() {
   form.rename_regex = ''
   form.episode_offset = 0
   form.season_offset = 0
+  form.start_episode = 0
+  form.skip_existing = true
+  form.air_weekday = -1
   form.episode_type = 'episode'
   form.poster_url = ''
   form.enabled = true
   bgmResults.value = []
+  rssPreviewItems.value = []
+  rssPreviewError.value = ''
+  localScan.value = null
 }
 
 async function loadSubscriptions() {
@@ -112,12 +289,82 @@ async function loadSubscriptions() {
   }
 }
 
+async function resolveMetadata(silent = false) {
+  if (!form.rss_url.trim() && !form.title.trim() && form.bangumi_id <= 0) {
+    if (!silent) toast.warning('请先填写标题、RSS 地址或 Bangumi ID')
+    return
+  }
+  resolving.value = true
+  try {
+    const resolved = await api.resolveSubscription(buildPayload())
+    if (resolved.title && !form.title) form.title = resolved.title
+    if (resolved.year) form.year = resolved.year
+    if (resolved.bangumi_id > 0) form.bangumi_id = resolved.bangumi_id
+    if (resolved.mikan_id && !form.mikan_id) form.mikan_id = resolved.mikan_id
+    if (resolved.poster_url && !form.poster_url) form.poster_url = resolved.poster_url
+    if (resolved.air_weekday >= 0) form.air_weekday = resolved.air_weekday
+    if (!silent) {
+      toast.success(
+        '元数据已更新',
+        resolved.year ? `年份：${resolved.year}` : undefined,
+      )
+    }
+    await scanLocal()
+  } catch (err) {
+    if (!silent) toast.error('获取元数据失败', errorMessage(err))
+  } finally {
+    resolving.value = false
+  }
+}
+
+async function loadRSSPreview() {
+  const url = form.rss_url.trim()
+  if (!url) {
+    rssPreviewItems.value = []
+    rssPreviewError.value = ''
+    return
+  }
+  loadingPreview.value = true
+  rssPreviewError.value = ''
+  try {
+    rssPreviewItems.value = (await api.previewRSS(url, form.rename_regex.trim())) ?? []
+  } catch (err) {
+    rssPreviewItems.value = []
+    rssPreviewError.value = errorMessage(err)
+  } finally {
+    loadingPreview.value = false
+  }
+}
+
+async function scanLocal() {
+  if (!form.title.trim()) {
+    localScan.value = null
+    return
+  }
+  scanningLocal.value = true
+  try {
+    localScan.value = await api.scanLocalEpisodes({
+      title: form.title.trim(),
+      year: form.year.trim(),
+      season: Number(form.season) || 1,
+      season_offset: Number(form.season_offset) || 0,
+      episode_type: form.episode_type,
+      rename_regex: form.rename_regex.trim(),
+    })
+  } catch (err) {
+    toast.error('扫描本地目录失败', errorMessage(err))
+  } finally {
+    scanningLocal.value = false
+  }
+}
+
 function openCreateDialog() {
   resetForm()
   editDialogOpen.value = true
 }
 
 function openEditDialog(sub: Subscription) {
+  resetForm()
   editingId.value = sub.id
   form.title = sub.title
   form.year = sub.year || ''
@@ -131,11 +378,15 @@ function openEditDialog(sub: Subscription) {
   form.rename_regex = sub.rename_regex || ''
   form.episode_offset = sub.episode_offset || 0
   form.season_offset = sub.season_offset || 0
+  form.start_episode = sub.start_episode || 0
+  form.skip_existing = sub.skip_existing ?? true
+  form.air_weekday = typeof sub.air_weekday === 'number' ? sub.air_weekday : -1
   form.episode_type = sub.episode_type || 'episode'
   form.poster_url = sub.poster_url || ''
   form.enabled = sub.enabled
-  bgmResults.value = []
   editDialogOpen.value = true
+  void loadRSSPreview()
+  void scanLocal()
 }
 
 async function saveSubscription() {
@@ -147,25 +398,13 @@ async function saveSubscription() {
     toast.warning('请填写 RSS 地址')
     return
   }
+  if (filterRegexResult.value.error || excludeRegexResult.value.error) {
+    toast.warning('正则语法有误，请修正后再保存')
+    return
+  }
 
   saving.value = true
-  const payload: SubscriptionPayload = {
-    title: form.title.trim(),
-    year: form.year.trim(),
-    season: Number(form.season) || 1,
-    bangumi_id: Number(form.bangumi_id) || 0,
-    mikan_id: form.mikan_id.trim(),
-    rss_url: form.rss_url.trim(),
-    subgroup: form.subgroup.trim(),
-    filter_regex: form.filter_regex.trim(),
-    exclude_regex: form.exclude_regex.trim(),
-    rename_regex: form.rename_regex.trim(),
-    episode_offset: Number(form.episode_offset) || 0,
-    season_offset: Number(form.season_offset) || 0,
-    episode_type: form.episode_type,
-    poster_url: form.poster_url.trim(),
-    enabled: form.enabled,
-  }
+  const payload = buildPayload()
 
   try {
     if (editingId.value !== null) {
@@ -202,6 +441,9 @@ async function toggleEnabled(sub: Subscription, enabled: boolean) {
       rename_regex: sub.rename_regex,
       episode_offset: sub.episode_offset,
       season_offset: sub.season_offset,
+      start_episode: sub.start_episode || 0,
+      skip_existing: sub.skip_existing ?? true,
+      air_weekday: typeof sub.air_weekday === 'number' ? sub.air_weekday : -1,
       episode_type: sub.episode_type,
       poster_url: sub.poster_url,
       enabled,
@@ -246,33 +488,22 @@ async function runMikanSearch() {
   }
 }
 
-async function subscribeMikanItem(item: MikanSearchItem) {
-  subscribingUrl.value = item.rss_url
-  try {
-    await api.createSubscription({
-      title: item.title,
-      year: '',
-      season: 1,
-      bangumi_id: item.bangumi_id || 0,
-      mikan_id: item.mikan_id || '',
-      rss_url: item.rss_url,
-      subgroup: item.subgroup || '',
-      filter_regex: '',
-      exclude_regex: '',
-      rename_regex: '',
-      episode_offset: 0,
-      season_offset: 0,
-      episode_type: 'episode',
-      poster_url: item.cover || '',
-      enabled: true,
-    })
-    toast.success(`已订阅「${item.title}」`, item.subgroup ? `字幕组：${item.subgroup}` : undefined)
-    await loadSubscriptions()
-  } catch (err) {
-    toast.error('订阅失败', errorMessage(err))
-  } finally {
-    subscribingUrl.value = null
-  }
+function subscribeMikanItem(item: MikanSearchItem) {
+  mikanDialogOpen.value = false
+  resetForm()
+  form.title = item.title
+  form.mikan_id = item.mikan_id || ''
+  form.rss_url = item.rss_url
+  form.subgroup = item.subgroup || ''
+  form.bangumi_id = item.bangumi_id || 0
+  form.poster_url = item.cover || ''
+  form.skip_existing = true
+  form.air_weekday = -1
+  editDialogOpen.value = true
+
+  void resolveMetadata(true)
+  void loadRSSPreview()
+  void scanLocal()
 }
 
 async function searchBangumiHelper() {
@@ -296,17 +527,41 @@ async function searchBangumiHelper() {
 
 function applyBangumiSubject(subject: BangumiSubject) {
   form.bangumi_id = subject.id
-  if (subject.year && !form.year) {
+  if (!form.title && (subject.name_cn || subject.name)) {
+    form.title = subject.name_cn || subject.name
+  }
+  if (subject.year) {
     form.year = subject.year
+  }
+  if (typeof subject.air_weekday === 'number' && subject.air_weekday >= 0) {
+    form.air_weekday = subject.air_weekday
   }
   if (subject.poster_url && !form.poster_url) {
     form.poster_url = subject.poster_url
   }
   bgmResults.value = []
   toast.success(`已关联 Bangumi ID: ${subject.id}`)
+  void scanLocal()
 }
 
-onMounted(loadSubscriptions)
+function handleIncomingMikanQuery(query?: string) {
+  const q = query?.trim()
+  if (!q) return
+  mikanQuery.value = q
+  mikanDialogOpen.value = true
+  emit('consumedMikanQuery')
+  void runMikanSearch()
+}
+
+watch(
+  () => props.initialMikanQuery,
+  (val) => handleIncomingMikanQuery(val),
+)
+
+onMounted(() => {
+  void loadSubscriptions()
+  handleIncomingMikanQuery(props.initialMikanQuery)
+})
 </script>
 
 <template>
@@ -376,10 +631,16 @@ onMounted(loadSubscriptions)
 
               <div class="flex flex-wrap items-center gap-1.5 text-xs">
                 <MoeBadge v-if="sub.year" color="default">{{ sub.year }}</MoeBadge>
+                <MoeBadge v-if="weekdayLabel(sub.air_weekday)" color="info" variant="flat">
+                  {{ weekdayLabel(sub.air_weekday) }}
+                </MoeBadge>
                 <MoeBadge color="secondary">
                   {{ sub.episode_type === 'movie' ? '剧场版' : `第 ${sub.season || 1} 季` }}
                 </MoeBadge>
                 <MoeBadge v-if="sub.subgroup" color="info">{{ sub.subgroup }}</MoeBadge>
+                <MoeBadge v-if="sub.start_episode > 0" color="default">
+                  已下至 E{{ sub.start_episode }}
+                </MoeBadge>
                 <MoeBadge v-if="sub.episode_offset" color="default">
                   集偏移 {{ sub.episode_offset > 0 ? `+${sub.episode_offset}` : sub.episode_offset }}
                 </MoeBadge>
@@ -424,7 +685,7 @@ onMounted(loadSubscriptions)
     <MoeDialog
       v-model:open="mikanDialogOpen"
       title="从 Mikan 搜索番剧"
-      description="输入番剧关键词搜索 Mikan 字幕组订阅源，点击「订阅」自动解析 Bangumi ID 并创建订阅。"
+      description="输入番剧关键词搜索 Mikan 字幕组订阅源，点击「订阅」后将进入编辑确认框自动拉取年份与预览过滤。"
       close-label="关闭"
       :show-close-action="false"
       size="lg"
@@ -467,12 +728,7 @@ onMounted(loadSubscriptions)
               {{ item.rss_url }}
             </p>
           </div>
-          <MoeButton
-            size="sm"
-            color="primary"
-            :loading="subscribingUrl === item.rss_url"
-            @click="subscribeMikanItem(item)"
-          >
+          <MoeButton size="sm" color="primary" @click="subscribeMikanItem(item)">
             订阅
           </MoeButton>
         </div>
@@ -495,8 +751,8 @@ onMounted(loadSubscriptions)
     <!-- Manual Add / Edit Subscription Dialog -->
     <MoeDialog
       v-model:open="editDialogOpen"
-      :title="editingId !== null ? '编辑订阅' : '手动添加订阅'"
-      description="配置 RSS 源、重命名与过滤正则、季数/集数偏移以及 Bangumi ID。"
+      :title="editingId !== null ? '编辑订阅' : '确认添加订阅'"
+      description="配置 RSS 源、自动获取年份/星期、实时预览正则过滤效果以及扫描本地已有集数。"
       close-label="取消"
       :show-close-action="false"
       size="lg"
@@ -504,7 +760,21 @@ onMounted(loadSubscriptions)
       <form id="subscription-form" class="grid gap-4" @submit.prevent="saveSubscription">
         <div class="grid gap-4 sm:grid-cols-2">
           <MoeInput v-model="form.title" label="番剧标题 *" placeholder="用于 Jellyfin 目录命名" />
-          <MoeInput v-model="form.year" label="年份" placeholder="例如：2025" />
+          <div class="flex items-end gap-2">
+            <div class="min-w-0 flex-1">
+              <MoeInput v-model="form.year" label="年份" placeholder="例如：2025" />
+            </div>
+            <MoeButton
+              type="button"
+              variant="flat"
+              color="secondary"
+              :loading="resolving"
+              @click="resolveMetadata(false)"
+            >
+              <Sparkles class="size-4" />
+              自动获取年份/元数据
+            </MoeButton>
+          </div>
         </div>
 
         <MoeInput
@@ -513,9 +783,10 @@ onMounted(loadSubscriptions)
           placeholder="https://mikanani.me/RSS/Bangumi?bangumiId=...&subgroupid=..."
         />
 
-        <div class="grid gap-4 sm:grid-cols-3">
+        <div class="grid gap-4 sm:grid-cols-4">
           <MoeNumberInput v-model="form.season" label="季数 (Season)" :min="0" :max="99" />
           <MoeSelect v-model="form.episode_type" label="条目类型" :options="episodeTypeOptions" />
+          <MoeSelect v-model="airWeekdayString" label="放送星期" :options="weekdayOptions" />
           <MoeInput v-model="form.subgroup" label="字幕组" placeholder="例如：LoliHouse" />
         </div>
 
@@ -576,17 +847,143 @@ onMounted(loadSubscriptions)
           </div>
         </div>
 
+        <!-- Downloaded episodes & local media scan -->
+        <div class="grid gap-3 rounded-xl border border-line bg-surface-raised p-3">
+          <div class="grid gap-4 sm:grid-cols-2">
+            <MoeNumberInput
+              v-model="form.start_episode"
+              label="已下载至第几话"
+              :min="0"
+              :max="9999"
+              description="跳过 <= 此集数的资源，0 表示不限制"
+            />
+            <div class="flex flex-col justify-center gap-1">
+              <MoeSwitch v-model="form.skip_existing" label="跳过媒体库已有集数" />
+              <p class="text-xs text-muted">自动检测目标目录已有集数并仅补全缺失集</p>
+            </div>
+          </div>
+
+          <div class="grid gap-2 border-t border-line pt-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-medium text-muted">本地媒体目录检测</span>
+              <div class="flex items-center gap-2">
+                <MoeButton
+                  v-if="localScan && localScan.max_episode > 0"
+                  type="button"
+                  size="sm"
+                  variant="flat"
+                  color="secondary"
+                  @click="form.start_episode = localScan.max_episode"
+                >
+                  设为已下载至最大集 (E{{ localScan.max_episode }})
+                </MoeButton>
+                <MoeButton
+                  type="button"
+                  size="sm"
+                  variant="bordered"
+                  color="default"
+                  :loading="scanningLocal"
+                  @click="scanLocal"
+                >
+                  <FolderSearch class="size-3.5" />
+                  扫描本地目录
+                </MoeButton>
+              </div>
+            </div>
+
+            <div v-if="localScan" class="grid gap-1 text-xs">
+              <p v-if="localScan.folder" class="truncate text-muted autobgm-mono" :title="localScan.folder">
+                {{ localScan.folder }}
+              </p>
+              <div v-if="localScan.episodes.length > 0" class="flex flex-wrap items-center gap-1.5">
+                <span class="text-muted">已存在：</span>
+                <MoeBadge v-for="ep in localScan.episodes" :key="ep" color="success" variant="flat">
+                  E{{ String(ep).padStart(2, '0') }}
+                </MoeBadge>
+              </div>
+              <p v-else class="text-muted">
+                {{ localScan.exists ? '目录中暂未检测到视频文件。' : '目标目录尚未创建。' }}
+              </p>
+              <div v-if="localScan.missing.length > 0" class="flex flex-wrap items-center gap-1.5">
+                <span class="font-medium text-warning">缺失集数：</span>
+                <MoeBadge v-for="ep in localScan.missing" :key="`m-${ep}`" color="warning" variant="flat">
+                  E{{ String(ep).padStart(2, '0') }}
+                </MoeBadge>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="grid gap-4 sm:grid-cols-2">
-          <MoeInput
-            v-model="form.filter_regex"
-            label="包含正则 (Filter Regex)"
-            placeholder="例如：1080p|CHS"
-          />
-          <MoeInput
-            v-model="form.exclude_regex"
-            label="排除正则 (Exclude Regex)"
-            placeholder="例如：720p|合集|BIG5"
-          />
+          <div class="grid gap-1">
+            <MoeInput
+              v-model="form.filter_regex"
+              label="包含正则 (Filter Regex)"
+              placeholder="例如：1080p|CHS"
+            />
+            <p v-if="filterRegexResult.error" class="text-xs text-danger">
+              正则无效：{{ filterRegexResult.error }}
+            </p>
+          </div>
+          <div class="grid gap-1">
+            <MoeInput
+              v-model="form.exclude_regex"
+              label="排除正则 (Exclude Regex)"
+              placeholder="例如：720p|合集|BIG5"
+            />
+            <p v-if="excludeRegexResult.error" class="text-xs text-danger">
+              正则无效：{{ excludeRegexResult.error }}
+            </p>
+          </div>
+        </div>
+
+        <!-- Live RSS filter preview -->
+        <div class="grid gap-2 rounded-xl border border-line bg-surface-raised p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-medium">实时过滤预览</span>
+              <MoeBadge v-if="rssPreviewItems.length > 0" color="primary" variant="flat">
+                将下载 {{ matchedCount }} / 共 {{ rssPreviewItems.length }} 条
+              </MoeBadge>
+            </div>
+            <MoeButton
+              type="button"
+              size="sm"
+              variant="bordered"
+              color="default"
+              :loading="loadingPreview"
+              @click="loadRSSPreview"
+            >
+              <RefreshCw class="size-3.5" />
+              刷新预览
+            </MoeButton>
+          </div>
+
+          <p v-if="rssPreviewError" class="text-xs text-danger">
+            拉取 RSS 预览失败：{{ rssPreviewError }}
+          </p>
+          <div
+            v-else-if="evaluatedPreview.length > 0"
+            class="grid max-h-56 gap-1.5 overflow-y-auto pr-1"
+          >
+            <div
+              v-for="(item, idx) in evaluatedPreview"
+              :key="item.guid || idx"
+              class="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs"
+              :class="item.status === 'matched' ? '' : 'opacity-70'"
+            >
+              <MoeBadge v-if="item.effectiveEp >= 0" color="default" variant="flat">
+                E{{ String(item.effectiveEp).padStart(2, '0') }}
+              </MoeBadge>
+              <MoeBadge :color="previewBadgeColor(item.status)" variant="flat">
+                {{ previewStatusLabel(item.status) }}
+              </MoeBadge>
+              <span class="min-w-0 flex-1 truncate" :title="item.title">{{ item.title }}</span>
+            </div>
+          </div>
+          <p v-else class="text-xs text-muted">
+            {{ loadingPreview ? '正在拉取 RSS 条目...' : '填写 RSS 地址并点击「刷新预览」以实时检查过滤效果。' }}
+          </p>
         </div>
 
         <div class="grid gap-4 sm:grid-cols-3">
