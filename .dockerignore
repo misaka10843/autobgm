@@ -1,0 +1,17 @@
+.git
+.github
+.dekit
+temp
+data
+bin
+dist
+node_modules
+web/node_modules
+web/dist
+*.db
+*.db-shm
+*.db-wal
+config.yaml
+config.yml
+autobgm
+autobgm.exe
