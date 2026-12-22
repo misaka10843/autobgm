@@ -15,6 +15,7 @@ type ParsedRelease struct {
 	Episode      string
 	EpisodeNum   int
 	EpisodeFrac  string
+	Revision     int
 	Resolution   string
 	SubLang      string
 	IsSpecial    bool
@@ -75,11 +76,11 @@ var (
 	reSubSuffix = regexp.MustCompile(`(?i)\.([a-z0-9-]+)\.(ass|srt|ssa|vtt)$`)
 	reCRC32     = regexp.MustCompile(`[\[(][A-Fa-f0-9]{8}[\])]`)
 	reGroup     = regexp.MustCompile(`^\s*(?:\[([^\]]+)\]|【([^】]+)】)`)
-	rePureEp    = regexp.MustCompile(`^(\d{1,4})(?:\.(\d+))?(?:v\d)?$`)
+	rePureEp    = regexp.MustCompile(`^(\d{1,4})(?:\.(\d+))?(?:v(\d))?$`)
 
 	reResolution = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])(2160p|1080p|720p|576p|480p|4k|3840x2160|1920x1080|1280x720)(?:$|[\s\]\)】_.-])`)
 
-	reCollectionRange   = regexp.MustCompile(`(?i)(?:(?:\[|【)(?:S\d{1,2}E|EP?)?(\d{1,3})\s*[-~～]\s*(?:E|EP?)?(\d{1,3})(?:\s*(?:END|Fin|Final|完|话|話|集))?(?:\]|】|\s)|(?:^|[\s_.])(?:S\d{1,2}E|EP?)?(\d{2,3})(?:-|~|～)(?:E|EP?)?(\d{2,3})(?:\s*(?:END|Fin|Final|完|话|話|集))?(?:$|[\s\[\(【_.-]))`)
+	reCollectionRange   = regexp.MustCompile(`(?i)(?:(?:\[|【)(?:S\d{1,2}E|EP?)?(\d{1,3})\s*[-~～]\s*(?:E|EP?)?(\d{1,3})(?:\s*(?:END|Fin|Final|完|话|話|集))?(?:\]|】|\s)|(?:^|[\s_.])(?:S\d{1,2}E|EP?)?(\d{1,3})(?:-|~|～)(?:E|EP?)?(\d{1,3})(?:\s*(?:END|Fin|Final|完|话|話|集))?(?:$|[\s\[\(【_.-]))`)
 	reCollectionKeyword = regexp.MustCompile(`(?i)(?:合集|全集|全\d+[话話集]|(?:^|[\s\[\(【_.-])(?:batch|complete)(?:$|[\s\]\)】_.-]))`)
 
 	reSpecial = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])(OVA|OAD|Specials?|SP)(\d{1,2})?(?:$|[\s\]\)】_.-])`)
@@ -90,12 +91,13 @@ var (
 	reSeasonCNNum   = regexp.MustCompile(`第(\d{1,2})季`)
 	reSeasonCNChar  = regexp.MustCompile(`第([一二三四五六七八九十])季`)
 
-	reEpSxxExx   = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])S(\d{1,2})\s*E(\d{1,4})(?:\.(\d+))?(?:v\d)?(?:$|[\s\]\)】_.-])`)
-	reEpCN       = regexp.MustCompile(`第\s*(\d{1,4})(?:\.(\d+))?\s*[话話集回]`)
-	reEpPrefix   = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])EP?(\d{1,4})(?:\.(\d+))?(?:v\d)?(?:$|[\s\]\)】_.-])`)
-	reEpSpecial  = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])(?:OVA|OAD|SP|Special)\s*(\d{1,3})(?:\.(\d+))?(?:v\d)?(?:$|[\s\]\)】_.-])`)
-	reEpBracket  = regexp.MustCompile(`(?i)(?:\[|【)(\d{1,4})(?:\.(\d+))?(?:v\d)?(?:\s*(?:END|Fin|Final|完))?(?:\]|】)`)
-	reEpDash     = regexp.MustCompile(`(?i)\s-\s*(\d{1,4})(?:\.(\d+))?(?:v\d)?(?:\s*(?:END|Fin|Final|完))?(?:$|[\s\[\(【_.-])`)
+	reEpSxxExx   = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])S(\d{1,2})\s*E(\d{1,4})(?:\.(\d+))?(?:v(\d))?(?:$|[\s\]\)】_.-])`)
+	reEpCN       = regexp.MustCompile(`第\s*(\d{1,4})(?:\.(\d+))?\s*[话話集回](?:v(\d))?`)
+	reEpPrefix   = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])EP?(\d{1,4})(?:\.(\d+))?(?:v(\d))?(?:$|[\s\]\)】_.-])`)
+	reEpSpecial  = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])(?:OVA|OAD|SP|Special)\s*(\d{1,3})(?:\.(\d+))?(?:v(\d))?(?:$|[\s\]\)】_.-])`)
+	reEpBracket  = regexp.MustCompile(`(?i)(?:\[|【)(\d{1,4})(?:\.(\d+))?(?:v(\d))?(?:\s*(?:END|Fin|Final|完))?(?:\]|】)`)
+	reEpDash     = regexp.MustCompile(`(?i)\s-\s*(\d{1,4})(?:\.(\d+))?(?:v(\d))?(?:\s*(?:END|Fin|Final|完))?(?:$|[\s\[\(【_.-])`)
+	reInlineRev  = regexp.MustCompile(`(?i)(?:^|[\s\[\(【_.-])(?:S\d{1,2}E|EP?)?\d{1,4}(?:\.\d+)?v(\d)(?:$|[\s\]\)】_.-])`)
 	reMultiSpace = regexp.MustCompile(`\s+`)
 )
 
@@ -103,6 +105,7 @@ func ParseRelease(filename string, customRegex string) ParsedRelease {
 	res := ParsedRelease{
 		Season:     1,
 		EpisodeNum: -1,
+		Revision:   1,
 	}
 
 	subLang, ext := SubtitleSuffix(filename)
@@ -165,6 +168,12 @@ func ParseRelease(filename string, customRegex string) ParsedRelease {
 
 	if res.EpisodeNum < 0 && !res.IsCollection {
 		cutIdx = extractEpisode(work, &res)
+	}
+
+	if res.Revision == 1 && res.EpisodeNum >= 0 {
+		if m := reInlineRev.FindStringSubmatch(work); m != nil {
+			setRevision(&res, m[1])
+		}
 	}
 
 	res.Title = extractTitle(work, cutIdx)
@@ -252,7 +261,7 @@ func detectCollection(s string) (int, bool) {
 			}
 			a, errA := strconv.Atoi(first)
 			b, errB := strconv.Atoi(second)
-			if errA == nil && errB == nil && b > a {
+			if errA == nil && errB == nil && a < 1900 && b > a {
 				return m[0], true
 			}
 		}
@@ -307,12 +316,14 @@ func extractEpisode(s string, res *ParsedRelease) int {
 			}
 		}
 		setEpisodeParts(res, submatch(s, m, 2), submatch(s, m, 3))
+		setRevision(res, submatch(s, m, 4))
 		return m[0]
 	}
 
 	for _, re := range []*regexp.Regexp{reEpCN, reEpPrefix, reEpSpecial} {
 		if m := re.FindStringSubmatchIndex(s); m != nil {
 			setEpisodeParts(res, submatch(s, m, 1), submatch(s, m, 2))
+			setRevision(res, submatch(s, m, 3))
 			return m[0]
 		}
 	}
@@ -324,6 +335,7 @@ func extractEpisode(s string, res *ParsedRelease) int {
 				continue
 			}
 			setEpisodeParts(res, numStr, submatch(s, m, 2))
+			setRevision(res, submatch(s, m, 3))
 			return m[0]
 		}
 	}
@@ -335,6 +347,7 @@ func extractEpisode(s string, res *ParsedRelease) int {
 				continue
 			}
 			setEpisodeParts(res, numStr, submatch(s, m, 2))
+			setRevision(res, submatch(s, m, 3))
 			return m[0]
 		}
 	}
@@ -342,6 +355,7 @@ func extractEpisode(s string, res *ParsedRelease) int {
 	trimmed := strings.TrimSpace(s)
 	if m := rePureEp.FindStringSubmatch(trimmed); m != nil {
 		setEpisodeParts(res, m[1], m[2])
+		setRevision(res, m[3])
 		return 0
 	}
 
@@ -372,6 +386,15 @@ func setEpisodeParts(res *ParsedRelease, numStr, fracDigits string) {
 		res.EpisodeFrac = ""
 	}
 	res.Episode = FormatEpisode(n, res.EpisodeFrac, 0)
+}
+
+func setRevision(res *ParsedRelease, revStr string) {
+	if revStr == "" {
+		return
+	}
+	if n, err := strconv.Atoi(revStr); err == nil && n >= 2 {
+		res.Revision = n
+	}
 }
 
 func isLikelyYear(numStr string) bool {

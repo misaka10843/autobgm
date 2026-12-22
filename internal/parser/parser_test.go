@@ -12,6 +12,7 @@ func TestParseRelease(t *testing.T) {
 		wantEpisode string
 		wantEpNum   int
 		wantEpFrac  string
+		wantRev     int
 		wantRes     string
 		wantSubLang string
 		wantSpecial bool
@@ -66,6 +67,7 @@ func TestParseRelease(t *testing.T) {
 			wantSeason:  1,
 			wantEpisode: "04",
 			wantEpNum:   4,
+			wantRev:     2,
 			wantRes:     "1080p",
 			wantTitle:   "Kusuriya no Hitorigoto",
 		},
@@ -378,6 +380,90 @@ func TestParseRelease(t *testing.T) {
 			wantRes:     "1080p",
 			wantTitle:   "86 -Eighty Six",
 		},
+		{
+			name:        "Revision 1v2 bracket",
+			filename:    "[ANi] Sample [01v2][1080P].mp4",
+			wantGroup:   "ANi",
+			wantSeason:  1,
+			wantEpisode: "01",
+			wantEpNum:   1,
+			wantRev:     2,
+			wantRes:     "1080p",
+			wantTitle:   "Sample",
+		},
+		{
+			name:        "Revision dash 01v2",
+			filename:    "[ANi] Sample - 01v2 [1080P].mp4",
+			wantGroup:   "ANi",
+			wantSeason:  1,
+			wantEpisode: "01",
+			wantEpNum:   1,
+			wantRev:     2,
+			wantRes:     "1080p",
+			wantTitle:   "Sample",
+		},
+		{
+			name:        "Revision S01E01v2",
+			filename:    "[LoliHouse] Sample S01E01v2 [1080p].mkv",
+			wantGroup:   "LoliHouse",
+			wantSeason:  1,
+			wantEpisode: "01",
+			wantEpNum:   1,
+			wantRev:     2,
+			wantRes:     "1080p",
+			wantTitle:   "Sample",
+		},
+		{
+			name:        "Revision E01v3",
+			filename:    "[Group] Sample E01v3 [1080p].mkv",
+			wantGroup:   "Group",
+			wantSeason:  1,
+			wantEpisode: "01",
+			wantEpNum:   1,
+			wantRev:     3,
+			wantRes:     "1080p",
+			wantTitle:   "Sample",
+		},
+		{
+			name:        "Revision pure numeric 1v2",
+			filename:    "1v2.mp4",
+			wantSeason:  1,
+			wantEpisode: "01",
+			wantEpNum:   1,
+			wantRev:     2,
+			wantTitle:   "",
+		},
+		{
+			name:        "Single-digit range collection 1-12",
+			filename:    "[ANi] Sample 1-12 [1080P].mp4",
+			wantGroup:   "ANi",
+			wantSeason:  1,
+			wantEpNum:   -1,
+			wantCollect: true,
+			wantRes:     "1080p",
+			wantTitle:   "Sample",
+		},
+		{
+			name:        "Bracketed single-digit range collection [1-12]",
+			filename:    "[ANi] Sample [1-12][1080P].mp4",
+			wantGroup:   "ANi",
+			wantSeason:  1,
+			wantEpNum:   -1,
+			wantCollect: true,
+			wantRes:     "1080p",
+			wantTitle:   "Sample",
+		},
+		{
+			name:        "Year range 2024-2025 is not collection",
+			filename:    "[ANi] Sample (2024-2025) - 01 [1080P].mp4",
+			wantGroup:   "ANi",
+			wantSeason:  1,
+			wantEpisode: "01",
+			wantEpNum:   1,
+			wantCollect: false,
+			wantRes:     "1080p",
+			wantTitle:   "Sample (2024-2025)",
+		},
 	}
 
 	for _, tc := range tests {
@@ -397,6 +483,13 @@ func TestParseRelease(t *testing.T) {
 			}
 			if got.EpisodeFrac != tc.wantEpFrac {
 				t.Errorf("EpisodeFrac = %q, want %q", got.EpisodeFrac, tc.wantEpFrac)
+			}
+			wantRev := tc.wantRev
+			if wantRev == 0 {
+				wantRev = 1
+			}
+			if got.Revision != wantRev {
+				t.Errorf("Revision = %d, want %d", got.Revision, wantRev)
 			}
 			if got.Resolution != tc.wantRes {
 				t.Errorf("Resolution = %q, want %q", got.Resolution, tc.wantRes)
