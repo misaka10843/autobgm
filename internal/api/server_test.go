@@ -1,0 +1,160 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/misaka10843/autobgm/internal/config"
+	"github.com/misaka10843/autobgm/internal/db"
+	"github.com/misaka10843/autobgm/internal/model"
+	"github.com/misaka10843/autobgm/internal/notifier"
+	"github.com/misaka10843/autobgm/internal/renamer"
+	"github.com/misaka10843/autobgm/internal/scheduler"
+)
+
+func newTestServer(t *testing.T) (*Server, *config.Store, *db.DB) {
+	t.Helper()
+	store, err := config.LoadStore(filepath.Join(t.TempDir(), "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := db.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+
+	sched := scheduler.New(
+		store,
+		func(context.Context) error { return nil },
+		func(context.Context) error { return nil },
+	)
+	srv := NewServer(store, database, nil, nil, nil, notifier.NewWebhookNotifier(store), sched)
+	return srv, store, database
+}
+
+func TestHealthEndpoint(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["ok"] != true {
+		t.Fatalf("expected ok=true, got %+v", resp)
+	}
+}
+
+func TestSubscriptionCRUD(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+
+	// Empty list must serialize as [] not null
+	req := httptest.NewRequest(http.MethodGet, "/api/subscriptions", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || bytes.TrimSpace(rec.Body.Bytes()) == nil || string(bytes.TrimSpace(rec.Body.Bytes())) != "[]" {
+		t.Fatalf("expected empty JSON array, got status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// Create
+	payload := model.Subscription{
+		Title:     "16bit的感动",
+		Year:      "2023",
+		Season:    1,
+		BangumiID: 413741,
+		RSSURL:    "https://mikanani.me/RSS/Bangumi?bangumiId=3141&subgroupId=583",
+		Enabled:   true,
+	}
+	body, _ := json.Marshal(payload)
+	req = httptest.NewRequest(http.MethodPost, "/api/subscriptions", bytes.NewReader(body))
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var created model.Subscription
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == 0 || created.BangumiID != 413741 {
+		t.Fatalf("unexpected created subscription: %+v", created)
+	}
+
+	// Update
+	created.Title = "16bit的感动 ANOTHER LAYER"
+	body, _ = json.Marshal(created)
+	req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/subscriptions/%d", created.ID), bytes.NewReader(body))
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var updated model.Subscription
+	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
+	if updated.Title != "16bit的感动 ANOTHER LAYER" {
+		t.Fatalf("unexpected updated title: %q", updated.Title)
+	}
+
+	// Delete
+	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/subscriptions/%d", created.ID), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete expected 200, got %d", rec.Code)
+	}
+}
+
+func TestConfigAndLibraryDryRun(t *testing.T) {
+	srv, store, _ := newTestServer(t)
+
+	cfg := store.Get()
+	cfg.QBittorrent.Category = "anime"
+	body, _ := json.Marshal(cfg)
+	req := httptest.NewRequest(http.MethodPut, "/api/config", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT config expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	var got config.Config
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if got.QBittorrent.Category != "anime" {
+		t.Fatalf("expected category=anime, got %q", got.QBittorrent.Category)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "[ANi] Test - 03 [1080P].mp4"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dryReq, _ := json.Marshal(map[string]string{"folder_path": dir, "custom_regex": "auto"})
+	req = httptest.NewRequest(http.MethodPost, "/api/library/dry-run", bytes.NewReader(dryReq))
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dry-run expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var items []renamer.DryRunItem
+	if err := json.Unmarshal(rec.Body.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].NewName != "S01E03.mp4" {
+		t.Fatalf("unexpected dry-run items: %+v", items)
+	}
+}

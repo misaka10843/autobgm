@@ -1,0 +1,163 @@
+export type EpisodeType = 'episode' | 'movie'
+
+export type TorrentStatus = 'pending' | 'downloading' | 'renamed' | 'failed'
+
+export interface HealthResponse {
+  ok: boolean
+  qbittorrent: {
+    connected: boolean
+    error: string
+  }
+}
+
+export interface Subscription {
+  id: number
+  title: string
+  year: string
+  season: number
+  bangumi_id: number
+  mikan_id: string
+  rss_url: string
+  subgroup: string
+  filter_regex: string
+  exclude_regex: string
+  rename_regex: string
+  episode_offset: number
+  season_offset: number
+  episode_type: EpisodeType
+  poster_url: string
+  enabled: boolean
+  created_at?: string
+  updated_at?: string
+}
+
+export type SubscriptionPayload = Omit<Subscription, 'id' | 'created_at' | 'updated_at'> & {
+  id?: number
+}
+
+export interface MikanSearchItem {
+  mikan_id: string
+  title: string
+  cover: string
+  subgroup: string
+  subgroup_id: string
+  rss_url: string
+  bangumi_id: number
+}
+
+export interface BangumiSubject {
+  id: number
+  name: string
+  name_cn: string
+  date: string
+  year: string
+  poster_url: string
+}
+
+export interface TorrentRecord {
+  id: number
+  guid: string
+  subscription_id: number
+  title: string
+  torrent_url: string
+  qb_hash: string
+  status: TorrentStatus
+  error_msg: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ActivityLog {
+  id: number
+  action: string
+  anime_title: string
+  detail: string
+  created_at: string
+}
+
+export interface TaskStatus {
+  last_run: string
+  status: string
+  error: string
+  running: boolean
+}
+
+export interface TasksStatusResponse {
+  rss: TaskStatus
+  rename: TaskStatus
+}
+
+export interface DryRunItem {
+  original_name: string
+  full_path: string
+  new_name: string
+  target_path: string
+  season: number
+  episode: number
+  status: string
+  conflict: boolean
+}
+
+export interface LibraryRenameItem {
+  full_path: string
+  target_path: string
+}
+
+export interface ServerConfig {
+  host: string
+  port: number
+}
+
+export interface DatabaseConfig {
+  path: string
+}
+
+export interface QBittorrentConfig {
+  host: string
+  username: string
+  password: string
+  category: string
+  download_path: string
+  media_path: string
+  local_media_path: string
+}
+
+export interface RenameConfig {
+  template: string
+  include_subtitles: boolean
+}
+
+export interface MikanConfig {
+  hosts: string[]
+  proxy: string
+}
+
+export interface BangumiConfig {
+  base_url: string
+  access_token: string
+}
+
+export interface SchedulerConfig {
+  rss_cron: string
+  rename_cron: string
+}
+
+export interface NotifierConfig {
+  enabled: boolean
+  method: string
+  url: string
+  headers: Record<string, string>
+  body_template: string
+  events: string[]
+}
+
+export interface Config {
+  server: ServerConfig
+  database: DatabaseConfig
+  qbittorrent: QBittorrentConfig
+  rename: RenameConfig
+  mikan: MikanConfig
+  bangumi: BangumiConfig
+  scheduler: SchedulerConfig
+  notifier: NotifierConfig
+}

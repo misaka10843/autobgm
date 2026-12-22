@@ -1,0 +1,33 @@
+{
+  "name": "autobgm-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@floating-ui/dom": "^1.7.6",
+    "@floating-ui/vue": "^1.1.11",
+    "@lucide/vue": "^1.37.0",
+    "@moetopia/ui": "file:./vendor/moetopia-ui-0.1.10.tgz",
+    "@tanstack/vue-table": "^9.2.4",
+    "@vueuse/core": "^12.8.2",
+    "clsx": "^2.1.1",
+    "motion-v": "^2.2.1",
+    "tailwind-merge": "^3.6.0",
+    "tailwind-variants": "^3.3.1",
+    "vue": "^3.5.44"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.2",
+    "vue-tsc": "^3.4.1"
+  }
+}

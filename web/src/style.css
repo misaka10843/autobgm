@@ -1,0 +1,33 @@
+@import '@moetopia/ui/styles.css';
+@source './';
+
+html,
+body {
+  min-height: 100%;
+  background: var(--moe-background);
+  color: var(--moe-foreground);
+}
+
+.autobgm-poster {
+  width: 72px;
+  height: 102px;
+  object-fit: cover;
+  border-radius: var(--moe-radius-control, 8px);
+  border: 1px solid var(--moe-line);
+  background: var(--moe-surface-raised);
+  flex-shrink: 0;
+}
+
+.autobgm-poster-sm {
+  width: 48px;
+  height: 68px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--moe-line);
+  background: var(--moe-surface-raised);
+  flex-shrink: 0;
+}
+
+.autobgm-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}

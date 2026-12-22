@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import {
+  MoeNavbar,
+  MoePageFrame,
+  MoeProvider,
+  MoeSidebar,
+  MoeThemePicker,
+  MoeToast,
+  MoeToastProvider,
+  type MoeNavEntry,
+  type MoeNavGroup,
+} from '@moetopia/ui'
+import { useToast } from './composables/useToast'
+import DashboardView from './views/DashboardView.vue'
+import SubscriptionsView from './views/SubscriptionsView.vue'
+import HistoryLogsView from './views/HistoryLogsView.vue'
+import LibraryRenamerView from './views/LibraryRenamerView.vue'
+import SettingsView from './views/SettingsView.vue'
+
+type ViewId = 'dashboard' | 'subscriptions' | 'history' | 'library' | 'settings'
+
+const VALID_VIEWS: ViewId[] = ['dashboard', 'subscriptions', 'history', 'library', 'settings']
+
+const THEME_STORAGE_KEY = 'autobgm-theme-mode'
+
+const themeMode = ref<'light' | 'dark' | 'system'>(loadInitialTheme())
+const sidebarCollapsed = ref(false)
+const activeView = ref<ViewId>(readHashView())
+
+const { toasts, dismiss } = useToast()
+
+function loadInitialTheme(): 'light' | 'dark' | 'system' {
+  const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
+  if (saved === 'light' || saved === 'dark' || saved === 'system') {
+    return saved
+  }
+  return 'system'
+}
+
+function updateThemeMode(mode: 'light' | 'dark' | 'system') {
+  themeMode.value = mode
+  window.localStorage.setItem(THEME_STORAGE_KEY, mode)
+}
+
+function readHashView(): ViewId {
+  const raw = window.location.hash.replace(/^#\/?/, '')
+  if (VALID_VIEWS.includes(raw as ViewId)) {
+    return raw as ViewId
+  }
+  return 'dashboard'
+}
+
+const navItems: MoeNavEntry[] = [
+  { id: 'dashboard', label: '概览', href: '#/dashboard', icon: 'home' },
+  { id: 'subscriptions', label: '追番订阅', href: '#/subscriptions', icon: 'layers' },
+  { id: 'history', label: '下载与日志', href: '#/history', icon: 'activity' },
+  { id: 'library', label: '本地库整理', href: '#/library', icon: 'grid' },
+  { id: 'settings', label: '系统设置', href: '#/settings', icon: 'settings' },
+]
+
+const sidebarGroups = computed<MoeNavGroup[]>(() => [
+  {
+    label: '追番管理',
+    items: navItems.slice(0, 4),
+  },
+  {
+    label: '系统',
+    items: navItems.slice(4),
+  },
+])
+
+function handleNavigate(event: MouseEvent, item: MoeNavEntry) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return
+  }
+  event.preventDefault()
+  if (VALID_VIEWS.includes(item.id as ViewId)) {
+    activeView.value = item.id as ViewId
+    window.location.hash = `#/${item.id}`
+  }
+}
+
+function onHashChange() {
+  activeView.value = readHashView()
+}
+
+onMounted(() => {
+  window.addEventListener('hashchange', onHashChange)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('hashchange', onHashChange)
+})
+</script>
+
+<template>
+  <MoeProvider :mode="themeMode" locale="zh-CN">
+    <MoeToastProvider :duration="4500" label="系统通知" viewport-label="系统通知">
+      <MoePageFrame skip-label="跳转到主内容">
+        <template #sidebar>
+          <MoeSidebar
+            v-model:collapsed="sidebarCollapsed"
+            label="主导航"
+            title="AutoBGM"
+            footer-text="Jellyfin · Bangumi · qB"
+            :groups="sidebarGroups"
+            :active="activeView"
+            collapsible
+            @navigate="handleNavigate"
+          >
+            <template #header>
+              <div class="flex items-center gap-2.5">
+                <span
+                  class="flex size-7 items-center justify-center rounded-lg bg-primary text-xs font-bold text-on-primary"
+                >
+                  AB
+                </span>
+                <div class="min-w-0">
+                  <p class="truncate text-sm font-bold leading-tight">AutoBGM</p>
+                  <p class="truncate text-[11px] text-muted">自动化追番下载</p>
+                </div>
+              </div>
+            </template>
+          </MoeSidebar>
+        </template>
+
+        <template #header>
+          <MoeNavbar
+            label="主导航"
+            brand="AutoBGM"
+            subtitle="自动化追番管理"
+            brand-href="#/dashboard"
+            :items="[]"
+            :mobile-items="navItems"
+            :active="activeView"
+            @navigate="handleNavigate"
+          >
+            <template #actions>
+              <MoeThemePicker
+                :model-value="themeMode"
+                label="切换外观主题"
+                light-label="浅色模式"
+                dark-label="深色模式"
+                system-label="跟随系统"
+                @update:model-value="updateThemeMode"
+              />
+            </template>
+          </MoeNavbar>
+        </template>
+
+        <DashboardView v-if="activeView === 'dashboard'" />
+        <SubscriptionsView v-else-if="activeView === 'subscriptions'" />
+        <HistoryLogsView v-else-if="activeView === 'history'" />
+        <LibraryRenamerView v-else-if="activeView === 'library'" />
+        <SettingsView v-else-if="activeView === 'settings'" />
+      </MoePageFrame>
+
+      <MoeToast
+        v-for="item in toasts"
+        :key="item.id"
+        v-model:open="item.open"
+        :title="item.title"
+        :description="item.description"
+        :color="item.color"
+        @update:open="(open) => { if (!open) dismiss(item.id) }"
+      />
+    </MoeToastProvider>
+  </MoeProvider>
+</template>
