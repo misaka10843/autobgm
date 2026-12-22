@@ -15,6 +15,7 @@ const (
 	TorrentStatusPending     TorrentStatus = "pending"
 	TorrentStatusDownloading TorrentStatus = "downloading"
 	TorrentStatusRenamed     TorrentStatus = "renamed"
+	TorrentStatusReplaced    TorrentStatus = "replaced"
 	TorrentStatusFailed      TorrentStatus = "failed"
 )
 
@@ -49,6 +50,8 @@ type TorrentRecord struct {
 	Title          string        `json:"title"`
 	TorrentURL     string        `json:"torrent_url"`
 	QBHash         string        `json:"qb_hash"`
+	EpisodeKey     string        `json:"episode_key"`
+	Revision       int           `json:"revision"`
 	Status         TorrentStatus `json:"status"`
 	ErrorMsg       string        `json:"error_msg"`
 	CreatedAt      time.Time     `json:"created_at"`

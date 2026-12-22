@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS torrents (
 	title TEXT NOT NULL,
 	torrent_url TEXT NOT NULL,
 	qb_hash TEXT NOT NULL DEFAULT '',
+	episode_key TEXT NOT NULL DEFAULT '',
+	revision INTEGER NOT NULL DEFAULT 1,
 	status TEXT NOT NULL DEFAULT 'pending',
 	error_msg TEXT NOT NULL DEFAULT '',
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -91,44 +93,52 @@ func Open(ctx context.Context, path string) (*DB, error) {
 }
 
 func migrateColumns(ctx context.Context, conn *sql.DB) error {
-	rows, err := conn.QueryContext(ctx, `PRAGMA table_info(subscriptions)`)
-	if err != nil {
-		return err
-	}
-	existing := make(map[string]bool)
-	for rows.Next() {
-		var cid int
-		var name, ctype string
-		var notNull int
-		var dflt sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
-			rows.Close()
-			return err
-		}
-		existing[name] = true
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	migrations := []struct {
+	tableMigrations := map[string][]struct {
 		col string
 		ddl string
 	}{
-		{"start_episode", `ALTER TABLE subscriptions ADD COLUMN start_episode INTEGER NOT NULL DEFAULT 0`},
-		{"skip_existing", `ALTER TABLE subscriptions ADD COLUMN skip_existing INTEGER NOT NULL DEFAULT 1`},
-		{"air_weekday", `ALTER TABLE subscriptions ADD COLUMN air_weekday INTEGER NOT NULL DEFAULT -1`},
+		"subscriptions": {
+			{"start_episode", `ALTER TABLE subscriptions ADD COLUMN start_episode INTEGER NOT NULL DEFAULT 0`},
+			{"skip_existing", `ALTER TABLE subscriptions ADD COLUMN skip_existing INTEGER NOT NULL DEFAULT 1`},
+			{"air_weekday", `ALTER TABLE subscriptions ADD COLUMN air_weekday INTEGER NOT NULL DEFAULT -1`},
+		},
+		"torrents": {
+			{"episode_key", `ALTER TABLE torrents ADD COLUMN episode_key TEXT NOT NULL DEFAULT ''`},
+			{"revision", `ALTER TABLE torrents ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
+		},
 	}
-	for _, m := range migrations {
-		if existing[m.col] {
-			continue
+
+	for table, migrations := range tableMigrations {
+		rows, err := conn.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+		if err != nil {
+			return err
 		}
-		if _, err := conn.ExecContext(ctx, m.ddl); err != nil {
-			return fmt.Errorf("add column %s: %w", m.col, err)
+		existing := make(map[string]bool)
+		for rows.Next() {
+			var cid int
+			var name, ctype string
+			var notNull int
+			var dflt sql.NullString
+			var pk int
+			if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			existing[name] = true
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, m := range migrations {
+			if existing[m.col] {
+				continue
+			}
+			if _, err := conn.ExecContext(ctx, m.ddl); err != nil {
+				return fmt.Errorf("add column %s.%s: %w", table, m.col, err)
+			}
 		}
 	}
 	return nil

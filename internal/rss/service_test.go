@@ -284,3 +284,97 @@ func TestScanLocalEpisodesAndPreviewRSS(t *testing.T) {
 		t.Fatalf("expected 2 torrents (E04 gap + E06 new), got %d", len(mockQB.added))
 	}
 }
+
+func TestSyncAllSkipsCollectionsAndUpgradesV2(t *testing.T) {
+	mediaRoot := t.TempDir()
+	seasonDir := filepath.Join(mediaRoot, "RevTest (2025)", "Season 1")
+	if err := os.MkdirAll(seasonDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seasonDir, "S01E01.mp4"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Mikan</title>
+	<item>
+		<guid>col-1</guid>
+		<title>[ANi] RevTest 1-12 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>col-2</guid>
+		<title>[ANi] RevTest [01-12][1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:1123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>col-3</guid>
+		<title>[ANi] RevTest 合集 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:2123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>ep1-v1-dup</guid>
+		<title>[ANi] RevTest - 01 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:3123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>ep1-v2</guid>
+		<title>[ANi] RevTest - 01v2 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:4123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+</channel></rss>`)
+	}))
+	defer srv.Close()
+
+	store := newTestStore(t, []string{srv.URL})
+	cfg := store.Get()
+	cfg.QBittorrent.LocalMediaPath = mediaRoot
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	database, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	sub := &model.Subscription{
+		Title:        "RevTest",
+		Year:         "2025",
+		Season:       1,
+		RSSURL:       srv.URL + "/rss.xml",
+		StartEpisode: 1,
+		SkipExisting: true,
+		AirWeekday:   -1,
+		Enabled:      true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertTorrent(ctx, &model.TorrentRecord{
+		GUID:           "ep1-v1-old",
+		SubscriptionID: sub.ID,
+		Title:          "[ANi] RevTest - 01 [1080P]",
+		TorrentURL:     "magnet:?xt=urn:btih:9123456789abcdef0123456789abcdef01234567",
+		QBHash:         "oldhash",
+		EpisodeKey:     "S01E01",
+		Revision:       1,
+		Status:         model.TorrentStatusRenamed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	mockQB := &mockTorrentClient{}
+	svc := NewService(store, database, mockQB, nil, nil)
+
+	if err := svc.SyncAll(ctx); err != nil {
+		t.Fatalf("SyncAll error: %v", err)
+	}
+	if len(mockQB.added) != 1 {
+		t.Fatalf("expected only 01v2 upgrade to be added, got %d", len(mockQB.added))
+	}
+}

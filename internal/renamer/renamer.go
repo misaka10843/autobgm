@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -30,6 +31,7 @@ type QBClient interface {
 	SetLocation(ctx context.Context, hash, location string) error
 	RenameFile(ctx context.Context, hash, oldPath, newPath string) error
 	AddTags(ctx context.Context, hash string, tags ...string) error
+	DeleteTorrents(ctx context.Context, hashes []string, deleteFiles bool) error
 }
 
 type Service struct {
@@ -127,12 +129,53 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 	}
 
 	targetQBDir := joinRemotePath(cfg.QBittorrent.MediaPath, animeFolder)
+	localSeasonDir := localAnimeDir
 	if sub.EpisodeType != model.EpisodeTypeMovie {
 		seasonDir := fmt.Sprintf("Season %d", targetSeason)
 		if targetSeason == 0 {
 			seasonDir = "Specials"
 		}
 		targetQBDir = joinRemotePath(targetQBDir, seasonDir)
+		localSeasonDir = filepath.Join(localAnimeDir, seasonDir)
+	}
+
+	rec, _ := s.db.GetTorrentByHash(ctx, t.Hash)
+	supersededChecked := false
+	replaceSuperseded := func(epKey string, rev int) error {
+		if supersededChecked || rev <= 1 || epKey == "" {
+			return nil
+		}
+		supersededChecked = true
+		lower, err := s.db.FindLowerRevisionTorrents(ctx, sub.ID, epKey, rev)
+		if err != nil {
+			return err
+		}
+		var oldHashes []string
+		for _, old := range lower {
+			if old.QBHash != "" && !strings.EqualFold(old.QBHash, t.Hash) {
+				oldHashes = append(oldHashes, old.QBHash)
+			}
+		}
+		if len(oldHashes) > 0 {
+			if err := s.qb.DeleteTorrents(ctx, oldHashes, true); err != nil {
+				return fmt.Errorf("delete superseded torrents %v: %w", oldHashes, err)
+			}
+			for _, old := range lower {
+				if old.QBHash != "" && !strings.EqualFold(old.QBHash, t.Hash) {
+					_ = s.db.UpdateTorrentStatusByHash(ctx, old.QBHash, model.TorrentStatusReplaced, fmt.Sprintf("replaced by v%d", rev))
+				}
+			}
+			slog.Info("removed superseded revision torrent", "sub", sub.Title, "episode", epKey, "revision", rev, "deleted_hashes", oldHashes)
+			_ = s.db.AddActivityLog(ctx, "upgrade", sub.Title, fmt.Sprintf("替换 %s 旧版本 (v%d)", epKey, rev))
+		}
+		return nil
+	}
+
+	// Remove lower-revision torrent/files before moving the upgrade torrent into the target folder.
+	if rec != nil && rec.Revision > 1 && rec.EpisodeKey != "" {
+		if err := replaceSuperseded(rec.EpisodeKey, rec.Revision); err != nil {
+			return err
+		}
 	}
 
 	if normalizePath(t.SavePath) != normalizePath(targetQBDir) {
@@ -158,6 +201,21 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 			continue
 		}
 
+		parsed := parser.ParseRelease(filepath.Base(f.Name), sub.RenameRegex)
+		rev := parsed.Revision
+		if rec != nil && rec.Revision > rev {
+			rev = rec.Revision
+		}
+		epKey := ""
+		if rec != nil && rec.EpisodeKey != "" {
+			epKey = rec.EpisodeKey
+		} else if parsed.EpisodeNum >= 0 {
+			epKey = fmt.Sprintf("S%02dE%02d%s", targetSeason, parsed.EpisodeNum+sub.EpisodeOffset, parsed.EpisodeFrac)
+		}
+		if err := replaceSuperseded(epKey, rev); err != nil {
+			return err
+		}
+
 		newName, err := buildTargetFilename(f.Name, sub, targetSeason, isSub, tmpl)
 		if err != nil {
 			allOK = false
@@ -179,12 +237,18 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 		}
 
 		if err := s.qb.RenameFile(ctx, t.Hash, f.Name, targetRel); err != nil {
+			if errors.Is(err, qbittorrent.ErrDestinationExists) && rev > 1 {
+				_ = os.Remove(filepath.Join(localSeasonDir, newName))
+				err = s.qb.RenameFile(ctx, t.Hash, f.Name, targetRel)
+			}
 			if errors.Is(err, qbittorrent.ErrDestinationExists) {
 				slog.Warn("rename skipped, destination exists", "hash", t.Hash, "target", targetRel)
 				_ = s.db.AddActivityLog(ctx, "skip", sub.Title, fmt.Sprintf("目标文件已存在: %s", targetRel))
 				continue
 			}
-			return fmt.Errorf("rename %s -> %s: %w", f.Name, targetRel, err)
+			if err != nil {
+				return fmt.Errorf("rename %s -> %s: %w", f.Name, targetRel, err)
+			}
 		}
 		renamedCount++
 		lastNewName = newName

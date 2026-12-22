@@ -144,15 +144,20 @@ func (d *DB) TorrentExists(ctx context.Context, guid string) (bool, error) {
 
 func (d *DB) UpsertTorrent(ctx context.Context, rec *model.TorrentRecord) error {
 	now := time.Now().UTC()
+	if rec.Revision <= 0 {
+		rec.Revision = 1
+	}
 	res, err := d.sql.ExecContext(ctx, `
-		INSERT INTO torrents (guid, subscription_id, title, torrent_url, qb_hash, status, error_msg, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO torrents (guid, subscription_id, title, torrent_url, qb_hash, episode_key, revision, status, error_msg, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(guid) DO UPDATE SET
 			qb_hash=excluded.qb_hash,
+			episode_key=excluded.episode_key,
+			revision=excluded.revision,
 			status=excluded.status,
 			error_msg=excluded.error_msg,
 			updated_at=excluded.updated_at`,
-		rec.GUID, rec.SubscriptionID, rec.Title, rec.TorrentURL, rec.QBHash, string(rec.Status), rec.ErrorMsg, now, now,
+		rec.GUID, rec.SubscriptionID, rec.Title, rec.TorrentURL, rec.QBHash, rec.EpisodeKey, rec.Revision, string(rec.Status), rec.ErrorMsg, now, now,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert torrent: %w", err)
@@ -181,10 +186,10 @@ func (d *DB) GetTorrentByHash(ctx context.Context, qbHash string) (*model.Torren
 	var rec model.TorrentRecord
 	var status string
 	err := d.sql.QueryRowContext(ctx, `
-		SELECT id, guid, subscription_id, title, torrent_url, qb_hash, status, error_msg, created_at, updated_at
+		SELECT id, guid, subscription_id, title, torrent_url, qb_hash, episode_key, revision, status, error_msg, created_at, updated_at
 		FROM torrents WHERE qb_hash=? LIMIT 1`, qbHash).Scan(
 		&rec.ID, &rec.GUID, &rec.SubscriptionID, &rec.Title, &rec.TorrentURL,
-		&rec.QBHash, &status, &rec.ErrorMsg, &rec.CreatedAt, &rec.UpdatedAt,
+		&rec.QBHash, &rec.EpisodeKey, &rec.Revision, &status, &rec.ErrorMsg, &rec.CreatedAt, &rec.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -196,12 +201,53 @@ func (d *DB) GetTorrentByHash(ctx context.Context, qbHash string) (*model.Torren
 	return &rec, nil
 }
 
+func (d *DB) MaxTorrentRevision(ctx context.Context, subscriptionID int64, episodeKey string) (int, error) {
+	var maxRev int
+	err := d.sql.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(revision), 0) FROM torrents
+		WHERE subscription_id=? AND episode_key=? AND status != 'failed'`,
+		subscriptionID, episodeKey,
+	).Scan(&maxRev)
+	if err != nil {
+		return 0, fmt.Errorf("max torrent revision: %w", err)
+	}
+	return maxRev, nil
+}
+
+func (d *DB) FindLowerRevisionTorrents(ctx context.Context, subscriptionID int64, episodeKey string, revision int) ([]model.TorrentRecord, error) {
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT id, guid, subscription_id, title, torrent_url, qb_hash, episode_key, revision, status, error_msg, created_at, updated_at
+		FROM torrents
+		WHERE subscription_id=? AND episode_key=? AND revision < ? AND status != 'replaced'`,
+		subscriptionID, episodeKey, revision,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("find lower revision torrents: %w", err)
+	}
+	defer rows.Close()
+
+	var list []model.TorrentRecord
+	for rows.Next() {
+		var rec model.TorrentRecord
+		var status string
+		if err := rows.Scan(
+			&rec.ID, &rec.GUID, &rec.SubscriptionID, &rec.Title, &rec.TorrentURL,
+			&rec.QBHash, &rec.EpisodeKey, &rec.Revision, &status, &rec.ErrorMsg, &rec.CreatedAt, &rec.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan torrent: %w", err)
+		}
+		rec.Status = model.TorrentStatus(status)
+		list = append(list, rec)
+	}
+	return list, rows.Err()
+}
+
 func (d *DB) ListTorrents(ctx context.Context, limit int) ([]model.TorrentRecord, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	rows, err := d.sql.QueryContext(ctx, `
-		SELECT id, guid, subscription_id, title, torrent_url, qb_hash, status, error_msg, created_at, updated_at
+		SELECT id, guid, subscription_id, title, torrent_url, qb_hash, episode_key, revision, status, error_msg, created_at, updated_at
 		FROM torrents ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list torrents: %w", err)
@@ -214,7 +260,7 @@ func (d *DB) ListTorrents(ctx context.Context, limit int) ([]model.TorrentRecord
 		var status string
 		if err := rows.Scan(
 			&rec.ID, &rec.GUID, &rec.SubscriptionID, &rec.Title, &rec.TorrentURL,
-			&rec.QBHash, &status, &rec.ErrorMsg, &rec.CreatedAt, &rec.UpdatedAt,
+			&rec.QBHash, &rec.EpisodeKey, &rec.Revision, &status, &rec.ErrorMsg, &rec.CreatedAt, &rec.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan torrent: %w", err)
 		}

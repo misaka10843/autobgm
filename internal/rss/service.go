@@ -21,12 +21,21 @@ import (
 )
 
 type PreviewItem struct {
-	Title      string `json:"title"`
-	GUID       string `json:"guid"`
-	Season     int    `json:"season"`
-	Episode    string `json:"episode"`
-	EpisodeNum int    `json:"episode_num"`
-	PubDate    string `json:"pub_date"`
+	Title        string `json:"title"`
+	GUID         string `json:"guid"`
+	Season       int    `json:"season"`
+	Episode      string `json:"episode"`
+	EpisodeNum   int    `json:"episode_num"`
+	Revision     int    `json:"revision"`
+	IsCollection bool   `json:"is_collection"`
+	PubDate      string `json:"pub_date"`
+}
+
+func episodeKey(season, epNum int, frac string) string {
+	if epNum < 0 {
+		return ""
+	}
+	return fmt.Sprintf("S%02dE%02d%s", season, epNum, frac)
 }
 
 type TorrentClient interface {
@@ -140,12 +149,14 @@ func (s *Service) PreviewRSS(ctx context.Context, rssURL, renameRegex string) ([
 		}
 		parsed := parser.ParseRelease(title, renameRegex)
 		items = append(items, PreviewItem{
-			Title:      title,
-			GUID:       guid,
-			Season:     parsed.Season,
-			Episode:    parsed.Episode,
-			EpisodeNum: parsed.EpisodeNum,
-			PubDate:    strings.TrimSpace(item.Published),
+			Title:        title,
+			GUID:         guid,
+			Season:       parsed.Season,
+			Episode:      parsed.Episode,
+			EpisodeNum:   parsed.EpisodeNum,
+			Revision:     parsed.Revision,
+			IsCollection: parsed.IsCollection,
+			PubDate:      strings.TrimSpace(item.Published),
 		})
 	}
 	slog.Info("previewed rss feed", "url", rssURL, "items", len(items))
@@ -267,14 +278,41 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 			continue
 		}
 
-		if sub.StartEpisode > 0 || localEpSet != nil {
-			parsed := parser.ParseRelease(title, sub.RenameRegex)
-			if parsed.EpisodeNum >= 0 {
-				effectiveEp := parsed.EpisodeNum + sub.EpisodeOffset
+		parsed := parser.ParseRelease(title, sub.RenameRegex)
+		if parsed.IsCollection {
+			slog.Info("skipped collection release", "sub", sub.Title, "title", title)
+			continue
+		}
+
+		effectiveSeason := sub.Season + sub.SeasonOffset
+		if effectiveSeason < 0 {
+			effectiveSeason = 0
+		}
+		if parsed.IsSpecial {
+			effectiveSeason = 0
+		}
+		effectiveEp := parsed.EpisodeNum + sub.EpisodeOffset
+		rev := parsed.Revision
+		if rev <= 0 {
+			rev = 1
+		}
+		epKey := ""
+		isUpgrade := false
+		if parsed.EpisodeNum >= 0 {
+			epKey = episodeKey(effectiveSeason, effectiveEp, parsed.EpisodeFrac)
+			maxRev, err := s.db.MaxTorrentRevision(ctx, sub.ID, epKey)
+			if err != nil {
+				return err
+			}
+			if maxRev >= rev {
+				continue
+			}
+			isUpgrade = rev > 1 && maxRev > 0
+			if !isUpgrade {
 				if sub.StartEpisode > 0 && effectiveEp <= sub.StartEpisode {
 					continue
 				}
-				if localEpSet != nil && localEpSet[effectiveEp] {
+				if localEpSet != nil && localEpSet[effectiveEp] && rev <= 1 {
 					continue
 				}
 			}
@@ -308,6 +346,8 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 			Title:          title,
 			TorrentURL:     torrentURL,
 			QBHash:         qbHash,
+			EpisodeKey:     epKey,
+			Revision:       rev,
 			Status:         model.TorrentStatusDownloading,
 		}
 		if err != nil {
@@ -322,8 +362,13 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 		if err := s.db.UpsertTorrent(ctx, rec); err != nil {
 			return err
 		}
-		slog.Info("pushed torrent to qbittorrent", "sub", sub.Title, "torrent", title, "hash", qbHash)
-		_ = s.db.AddActivityLog(ctx, "push", sub.Title, title)
+		if isUpgrade {
+			slog.Info("pushing revision upgrade", "sub", sub.Title, "episode", epKey, "revision", rev, "hash", qbHash)
+			_ = s.db.AddActivityLog(ctx, "upgrade", sub.Title, fmt.Sprintf("%s v%d: %s", epKey, rev, title))
+		} else {
+			slog.Info("pushed torrent to qbittorrent", "sub", sub.Title, "torrent", title, "hash", qbHash)
+			_ = s.db.AddActivityLog(ctx, "push", sub.Title, title)
+		}
 		if s.notifier != nil {
 			_ = s.notifier.Send(ctx, notifier.Payload{
 				Event:     "download",

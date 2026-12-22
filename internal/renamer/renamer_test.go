@@ -20,6 +20,7 @@ type mockQB struct {
 	moved    map[string]string
 	renamed  map[string][][2]string
 	tags     map[string][]string
+	deleted  []string
 }
 
 func (m *mockQB) ListTorrents(_ context.Context, filter, _, _ string) ([]qbittorrent.TorrentInfo, error) {
@@ -54,6 +55,13 @@ func (m *mockQB) AddTags(_ context.Context, hash string, tags ...string) error {
 			all := append([]string{existing}, tags...)
 			m.torrents[i].Tags = strings.Join(all, ", ")
 		}
+	}
+	return nil
+}
+
+func (m *mockQB) DeleteTorrents(_ context.Context, hashes []string, deleteFiles bool) error {
+	if deleteFiles {
+		m.deleted = append(m.deleted, hashes...)
 	}
 	return nil
 }
@@ -208,5 +216,106 @@ func TestDryRunAndApplyLocalLibrary(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "Season 1", "S01E01.zh-Hans.ass")); err != nil {
 		t.Fatalf("expected moved subtitle: %v", err)
+	}
+}
+
+func TestProcessCompletedRevisionUpgrade(t *testing.T) {
+	ctx := context.Background()
+	localMedia := t.TempDir()
+
+	store, err := config.LoadStore(filepath.Join(t.TempDir(), "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := store.Get()
+	cfg.QBittorrent.Category = "autobgm"
+	cfg.QBittorrent.MediaPath = "/media/Anime"
+	cfg.QBittorrent.LocalMediaPath = localMedia
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	database, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	sub := &model.Subscription{
+		Title:     "UpgradeTest",
+		Year:      "2025",
+		Season:    1,
+		BangumiID: 12345,
+		RSSURL:    "https://example.com/rss",
+		Enabled:   true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertTorrent(ctx, &model.TorrentRecord{
+		GUID:           "ep1-v1",
+		SubscriptionID: sub.ID,
+		Title:          "[ANi] UpgradeTest - 01 [1080P].mp4",
+		TorrentURL:     "https://example.com/1.torrent",
+		QBHash:         "oldhash",
+		EpisodeKey:     "S01E01",
+		Revision:       1,
+		Status:         model.TorrentStatusRenamed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertTorrent(ctx, &model.TorrentRecord{
+		GUID:           "ep1-v2",
+		SubscriptionID: sub.ID,
+		Title:          "[ANi] UpgradeTest - 01v2 [1080P].mp4",
+		TorrentURL:     "https://example.com/1v2.torrent",
+		QBHash:         "newhash",
+		EpisodeKey:     "S01E01",
+		Revision:       2,
+		Status:         model.TorrentStatusDownloading,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	qb := &mockQB{
+		torrents: []qbittorrent.TorrentInfo{
+			{
+				Hash:     "newhash",
+				Name:     "[ANi] UpgradeTest - 01v2 [1080P].mp4",
+				SavePath: "/downloads/autobgm",
+				State:    "stalledUP",
+				Progress: 1.0,
+				Category: "autobgm",
+				Tags:     fmt.Sprintf("autobgm:sub:%d", sub.ID),
+			},
+		},
+		files: map[string][]qbittorrent.TorrentFile{
+			"newhash": {
+				{Index: 0, Name: "[ANi] UpgradeTest - 01v2 [1080P].mp4", Progress: 1.0},
+			},
+		},
+		moved:   map[string]string{},
+		renamed: map[string][][2]string{},
+		tags:    map[string][]string{},
+	}
+
+	svc := NewService(store, database, qb, nil)
+	if err := svc.ProcessCompleted(ctx); err != nil {
+		t.Fatalf("ProcessCompleted error: %v", err)
+	}
+
+	if len(qb.deleted) != 1 || qb.deleted[0] != "oldhash" {
+		t.Fatalf("expected oldhash deleted with files, got %v", qb.deleted)
+	}
+	oldRec, err := database.GetTorrentByHash(ctx, "oldhash")
+	if err != nil || oldRec.Status != model.TorrentStatusReplaced {
+		t.Fatalf("expected old record status replaced, got %+v err=%v", oldRec, err)
+	}
+	newRec, err := database.GetTorrentByHash(ctx, "newhash")
+	if err != nil || newRec.Status != model.TorrentStatusRenamed {
+		t.Fatalf("expected new record status renamed, got %+v err=%v", newRec, err)
+	}
+	if renames := qb.renamed["newhash"]; len(renames) != 1 || renames[0][1] != "S01E01.mp4" {
+		t.Fatalf("unexpected renames: %v", renames)
 	}
 }
