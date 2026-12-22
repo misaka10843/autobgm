@@ -1,0 +1,364 @@
+package bangumi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/net/html"
+
+	"github.com/misaka10843/autobgm/internal/config"
+)
+
+// Bangumi.tv API v0 requires a descriptive User-Agent header.
+const userAgent = "misaka10843/autobgm (https://github.com/misaka10843/autobgm)"
+
+var (
+	bangumiIDRe = regexp.MustCompile(`(?:bgm\.tv|bangumi\.tv)/subject/(\d+)`)
+	posterURLRe = regexp.MustCompile(`url\(\s*['"]?([^'")\s]+)['"]?\s*\)`)
+)
+
+type Subject struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	NameCN    string `json:"name_cn"`
+	Date      string `json:"date"`
+	Year      string `json:"year"`
+	PosterURL string `json:"poster_url"`
+}
+
+type MikanDetail struct {
+	MikanID   string
+	Title     string
+	PosterURL string
+	BangumiID int
+}
+
+type Client struct {
+	cfgFn      func() config.BangumiConfig
+	mikanCfgFn func() config.MikanConfig
+	httpClient *http.Client
+}
+
+func NewClient(cfgFn func() config.BangumiConfig, mikanCfgFn func() config.MikanConfig) *Client {
+	return &Client{
+		cfgFn:      cfgFn,
+		mikanCfgFn: mikanCfgFn,
+		httpClient: &http.Client{Timeout: 15 * time.Second},
+	}
+}
+
+type apiImages struct {
+	Large  string `json:"large"`
+	Common string `json:"common"`
+	Medium string `json:"medium"`
+}
+
+type apiSubject struct {
+	ID     int       `json:"id"`
+	Name   string    `json:"name"`
+	NameCN string    `json:"name_cn"`
+	Date   string    `json:"date"`
+	Image  string    `json:"image"`
+	Images apiImages `json:"images"`
+}
+
+func (a apiSubject) toSubject() Subject {
+	year := ""
+	if len(a.Date) >= 4 {
+		year = a.Date[:4]
+	}
+	poster := a.Images.Large
+	if poster == "" {
+		poster = a.Images.Common
+	}
+	if poster == "" {
+		poster = a.Images.Medium
+	}
+	if poster == "" {
+		poster = a.Image
+	}
+	return Subject{
+		ID:        a.ID,
+		Name:      a.Name,
+		NameCN:    a.NameCN,
+		Date:      a.Date,
+		Year:      year,
+		PosterURL: poster,
+	}
+}
+
+func (c *Client) GetSubject(ctx context.Context, id int) (*Subject, error) {
+	cfg := c.cfgFn()
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if baseURL == "" {
+		return nil, fmt.Errorf("bangumi base url is empty")
+	}
+
+	reqURL := fmt.Sprintf("%s/v0/subjects/%d", baseURL, id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create bangumi subject request: %w", err)
+	}
+	setBangumiHeaders(req, cfg.AccessToken)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch bangumi subject %d: %w", id, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, resp.Body)
+		return nil, fmt.Errorf("bangumi subject %d returned HTTP %d", id, resp.StatusCode)
+	}
+
+	var raw apiSubject
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return nil, fmt.Errorf("decode bangumi subject %d: %w", id, err)
+	}
+	s := raw.toSubject()
+	return &s, nil
+}
+
+type searchRequest struct {
+	Keyword string       `json:"keyword"`
+	Filter  searchFilter `json:"filter"`
+}
+
+type searchFilter struct {
+	Type []int `json:"type"`
+}
+
+type searchResponse struct {
+	Data []apiSubject `json:"data"`
+}
+
+func (c *Client) SearchSubjects(ctx context.Context, keyword string, limit int) ([]Subject, error) {
+	cfg := c.cfgFn()
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if baseURL == "" {
+		return nil, fmt.Errorf("bangumi base url is empty")
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+
+	payload, err := json.Marshal(searchRequest{
+		Keyword: keyword,
+		Filter:  searchFilter{Type: []int{2}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal bangumi search request: %w", err)
+	}
+
+	reqURL := fmt.Sprintf("%s/v0/search/subjects?limit=%d", baseURL, limit)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("create bangumi search request: %w", err)
+	}
+	setBangumiHeaders(req, cfg.AccessToken)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("search bangumi subjects: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, resp.Body)
+		return nil, fmt.Errorf("bangumi search returned HTTP %d", resp.StatusCode)
+	}
+
+	var raw searchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return nil, fmt.Errorf("decode bangumi search response: %w", err)
+	}
+
+	subjects := make([]Subject, 0, len(raw.Data))
+	for _, item := range raw.Data {
+		subjects = append(subjects, item.toSubject())
+	}
+	return subjects, nil
+}
+
+func (c *Client) ParseMikanBangumiPage(ctx context.Context, mikanHost, mikanID string) (*MikanDetail, error) {
+	host := strings.TrimRight(strings.TrimSpace(mikanHost), "/")
+	if host == "" {
+		return nil, fmt.Errorf("mikan host is empty")
+	}
+	if strings.TrimSpace(mikanID) == "" {
+		return nil, fmt.Errorf("mikan id is empty")
+	}
+
+	httpClient, err := c.mikanHTTPClient()
+	if err != nil {
+		return nil, err
+	}
+
+	pageURL := fmt.Sprintf("%s/Home/Bangumi/%s", host, url.PathEscape(mikanID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create mikan page request: %w", err)
+	}
+	req.Header.Set("User-Agent", userAgent)
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch mikan page %s: %w", pageURL, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, resp.Body)
+		return nil, fmt.Errorf("mikan page %s returned HTTP %d", pageURL, resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read mikan page %s: %w", pageURL, err)
+	}
+
+	htmlContent := string(body)
+	doc, err := html.Parse(strings.NewReader(htmlContent))
+	if err != nil {
+		return nil, fmt.Errorf("parse mikan page html: %w", err)
+	}
+
+	title, rawPoster := extractMikanPageFields(doc)
+	posterURL := resolveURL(host, rawPoster)
+
+	return &MikanDetail{
+		MikanID:   mikanID,
+		Title:     title,
+		PosterURL: posterURL,
+		BangumiID: ExtractBangumiIDFromHTML(htmlContent),
+	}, nil
+}
+
+func ExtractBangumiIDFromHTML(htmlContent string) int {
+	match := bangumiIDRe.FindStringSubmatch(htmlContent)
+	if len(match) < 2 {
+		return 0
+	}
+	id, err := strconv.Atoi(match[1])
+	if err != nil {
+		return 0
+	}
+	return id
+}
+
+func DisplayTitle(s Subject) string {
+	if s.NameCN != "" {
+		return s.NameCN
+	}
+	return s.Name
+}
+
+func setBangumiHeaders(req *http.Request, token string) {
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
+func (c *Client) mikanHTTPClient() (*http.Client, error) {
+	if c.mikanCfgFn == nil {
+		return c.httpClient, nil
+	}
+	proxyStr := strings.TrimSpace(c.mikanCfgFn().Proxy)
+	if proxyStr == "" {
+		return c.httpClient, nil
+	}
+	proxyURL, err := url.Parse(proxyStr)
+	if err != nil {
+		return nil, fmt.Errorf("parse mikan proxy url: %w", err)
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = http.ProxyURL(proxyURL)
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: tr,
+	}, nil
+}
+
+func extractMikanPageFields(doc *html.Node) (title, posterURL string) {
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if title == "" && n.Data == "p" && hasClass(n, "bangumi-title") {
+				title = strings.TrimSpace(collectText(n))
+			}
+			if posterURL == "" && n.Data == "div" && hasClass(n, "bangumi-poster") {
+				if style, ok := getAttr(n, "style"); ok {
+					if m := posterURLRe.FindStringSubmatch(style); len(m) >= 2 {
+						posterURL = m[1]
+					}
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return title, posterURL
+}
+
+func hasClass(n *html.Node, target string) bool {
+	val, ok := getAttr(n, "class")
+	if !ok {
+		return false
+	}
+	return slices.Contains(strings.Fields(val), target)
+}
+
+func getAttr(n *html.Node, key string) (string, bool) {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return a.Val, true
+		}
+	}
+	return "", false
+}
+
+func collectText(n *html.Node) string {
+	var b strings.Builder
+	var walk func(*html.Node)
+	walk = func(cur *html.Node) {
+		if cur.Type == html.TextNode {
+			b.WriteString(cur.Data)
+		}
+		for c := cur.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return b.String()
+}
+
+func resolveURL(baseRaw, refRaw string) string {
+	if refRaw == "" {
+		return ""
+	}
+	base, err := url.Parse(baseRaw)
+	if err != nil {
+		return refRaw
+	}
+	ref, err := url.Parse(refRaw)
+	if err != nil {
+		return refRaw
+	}
+	return base.ResolveReference(ref).String()
+}
