@@ -1,0 +1,45 @@
+server:
+  host: "127.0.0.1"
+  port: 8080
+
+database:
+  path: "./data/dev/autobgm.db"
+
+qbittorrent:
+  host: "http://127.0.0.1:8081"
+  username: "admin"
+  password: "adminadmin"
+  category: "autobgm-dev"
+  download_path: "./data/dev/downloads"
+  media_path: "./data/dev/media"
+  local_media_path: "./data/dev/media"
+
+rename:
+  template: 'S{{printf "%02d" .Season}}E{{printf "%02d" .Episode}}'
+  include_subtitles: true
+
+mikan:
+  hosts:
+    - "https://mikanani.me"
+    - "https://mikanime.tv"
+  proxy: ""
+
+bangumi:
+  base_url: "https://api.bgm.tv"
+  access_token: ""
+
+scheduler:
+  rss_cron: "*/30 * * * *"
+  rename_cron: "*/1 * * * *"
+
+notifier:
+  enabled: false
+  method: "POST"
+  url: ""
+  headers:
+    Content-Type: "application/json"
+  body_template: '{"event":"{{.Event}}","title":"{{.Title}}","message":"{{.Message}}"}'
+  events:
+    - "download"
+    - "rename"
+    - "error"

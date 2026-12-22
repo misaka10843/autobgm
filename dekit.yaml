@@ -1,0 +1,53 @@
+tasks:
+  backend:
+    label: Backend (Go)
+    cmd: ["go", "run", "./cmd/autobgm", "-config", "./configs/config.dev.yaml"]
+    ready:
+      http: "http://127.0.0.1:8080/api/health"
+    autorestart: on-failure
+    autostart: true
+    tags: [dev]
+
+  web:
+    label: WebUI (Vite)
+    cwd: ./web
+    cmd: ["pnpm", "dev", "--host", "127.0.0.1", "--port", "5173", "--strictPort"]
+    deps: [backend]
+    ready:
+      http: "http://127.0.0.1:5173"
+    autostart: true
+    tags: [dev]
+
+  test/:
+    collapsed: false
+  test/go:
+    label: Go Tests
+    type: job
+    cmd: ["go", "test", "-v", "./..."]
+    tags: [test]
+  test/web:
+    label: Web Typecheck
+    type: job
+    cwd: ./web
+    cmd: ["pnpm", "typecheck"]
+    tags: [test]
+
+  build/:
+    collapsed: true
+  build/web:
+    label: Build WebUI
+    type: job
+    cwd: ./web
+    cmd: ["pnpm", "build"]
+    tags: [build]
+  build/go:
+    label: Build Binary
+    type: job
+    deps: [build/web]
+    cmd: ["go", "build", "-o", "./bin/autobgm.exe", "./cmd/autobgm"]
+    tags: [build]
+
+defaults:
+  log:
+    dir: ./data/dev/logs
+    mode: truncate

@@ -1,0 +1,70 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      '@dekit/cli':
+        specifier: ^0.12.0
+        version: 0.12.0
+
+packages:
+
+  '@dekit/cli@0.12.0':
+    resolution: {integrity: sha512-Q8f0X259/3MqQ4Am2CdYqq/H4kusIbvA/+komHEz87hpaUwPiMm0iW+Qm9zshJPTKO+iFwMo5AxGt9mkPVCCfQ==}
+    engines: {node: '>=16'}
+    hasBin: true
+
+  '@dekit/dekit-darwin-arm64@0.12.0':
+    resolution: {integrity: sha512-jbh6SAZ4EcgyAJeBO6qUl2m5CsFi8xukjRvDHvDuV5FZFobsdXBWnJ6mDxWkiDnd/2XNypn3yUHML6ca5tv3lw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@dekit/dekit-darwin-x64@0.12.0':
+    resolution: {integrity: sha512-bdpX1zwy0PZF5hso0nS1NoAU2hTrwL6vqvzjohB6sGP/ne93uJTfwR7dNiT5Ug+AJcmwY9TWK48SUarRNzKptA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@dekit/dekit-linux-arm64@0.12.0':
+    resolution: {integrity: sha512-VJxlL5pI4V7p+p9glIqUl9w8TX4jcBDcu2+8rVBbszWcYe+ygNKO/jEh0XmJpbG8n/hG1cXmEjNt0d8k2+e7iw==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@dekit/dekit-linux-x64@0.12.0':
+    resolution: {integrity: sha512-ODunDw2CZrMe2iYt8S8UjA+50nJYPv+IUqzjxUvLrA4aL0Tupdj3C5pHDvOpLZEj2Od2LDPdt3ypMgY+82HWpg==}
+    cpu: [x64]
+    os: [linux]
+
+  '@dekit/dekit-win32-x64@0.12.0':
+    resolution: {integrity: sha512-VXt/zKRcgOA/Sw3AuMyMJXgAQMoWcqvXfStjHZ/Ta32Sk7yOUZjA8wQX6HSJXAge2aIb9VgJZkw8k/mjvUbPIQ==}
+    cpu: [x64]
+    os: [win32]
+
+snapshots:
+
+  '@dekit/cli@0.12.0':
+    optionalDependencies:
+      '@dekit/dekit-darwin-arm64': 0.12.0
+      '@dekit/dekit-darwin-x64': 0.12.0
+      '@dekit/dekit-linux-arm64': 0.12.0
+      '@dekit/dekit-linux-x64': 0.12.0
+      '@dekit/dekit-win32-x64': 0.12.0
+
+  '@dekit/dekit-darwin-arm64@0.12.0':
+    optional: true
+
+  '@dekit/dekit-darwin-x64@0.12.0':
+    optional: true
+
+  '@dekit/dekit-linux-arm64@0.12.0':
+    optional: true
+
+  '@dekit/dekit-linux-x64@0.12.0':
+    optional: true
+
+  '@dekit/dekit-win32-x64@0.12.0':
+    optional: true

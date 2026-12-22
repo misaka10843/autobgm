@@ -4,6 +4,9 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
+  optimizeDeps: {
+    exclude: ['@moetopia/ui'],
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

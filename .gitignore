@@ -16,6 +16,8 @@ config.yml
 *.db-wal
 
 # Frontend build & dependencies
+/node_modules/
+.dekit/
 web/node_modules/
 web/dist/
 
