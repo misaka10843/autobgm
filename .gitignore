@@ -2,10 +2,10 @@
 temp/
 
 # Build outputs
-autobgm
-autobgm.exe
-bin/
-dist/
+/autobgm
+/autobgm.exe
+/bin/
+/dist/
 
 # Runtime data & user config
 data/
