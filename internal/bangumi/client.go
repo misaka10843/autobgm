@@ -28,12 +28,19 @@ var (
 )
 
 type Subject struct {
-	ID        int    `json:"id"`
-	Name      string `json:"name"`
-	NameCN    string `json:"name_cn"`
-	Date      string `json:"date"`
-	Year      string `json:"year"`
-	PosterURL string `json:"poster_url"`
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	NameCN     string `json:"name_cn"`
+	Date       string `json:"date"`
+	Year       string `json:"year"`
+	PosterURL  string `json:"poster_url"`
+	AirWeekday int    `json:"air_weekday"`
+}
+
+type CalendarDay struct {
+	Weekday int       `json:"weekday"`
+	Label   string    `json:"label"`
+	Items   []Subject `json:"items"`
 }
 
 type MikanDetail struct {
@@ -88,13 +95,23 @@ func (a apiSubject) toSubject() Subject {
 		poster = a.Image
 	}
 	return Subject{
-		ID:        a.ID,
-		Name:      a.Name,
-		NameCN:    a.NameCN,
-		Date:      a.Date,
-		Year:      year,
-		PosterURL: poster,
+		ID:         a.ID,
+		Name:       a.Name,
+		NameCN:     a.NameCN,
+		Date:       a.Date,
+		Year:       year,
+		PosterURL:  poster,
+		AirWeekday: weekdayFromDate(a.Date),
 	}
+}
+
+func weekdayFromDate(dateStr string) int {
+	t, err := time.Parse("2006-01-02", strings.TrimSpace(dateStr))
+	if err != nil {
+		return -1
+	}
+	// Convert Go time.Weekday (0=Sun..6=Sat) to 0=Mon..6=Sun.
+	return (int(t.Weekday()) + 6) % 7
 }
 
 func (c *Client) GetSubject(ctx context.Context, id int) (*Subject, error) {
@@ -190,6 +207,76 @@ func (c *Client) SearchSubjects(ctx context.Context, keyword string, limit int) 
 		subjects = append(subjects, item.toSubject())
 	}
 	return subjects, nil
+}
+
+type apiCalendarDay struct {
+	Weekday struct {
+		ID int    `json:"id"`
+		CN string `json:"cn"`
+	} `json:"weekday"`
+	Items []struct {
+		ID      int       `json:"id"`
+		Name    string    `json:"name"`
+		NameCN  string    `json:"name_cn"`
+		AirDate string    `json:"air_date"`
+		Images  apiImages `json:"images"`
+	} `json:"items"`
+}
+
+func (c *Client) GetCalendar(ctx context.Context) ([]CalendarDay, error) {
+	cfg := c.cfgFn()
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if baseURL == "" {
+		return nil, fmt.Errorf("bangumi base url is empty")
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/calendar", nil)
+	if err != nil {
+		return nil, fmt.Errorf("create bangumi calendar request: %w", err)
+	}
+	setBangumiHeaders(req, cfg.AccessToken)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch bangumi calendar: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, resp.Body)
+		return nil, fmt.Errorf("bangumi calendar returned HTTP %d", resp.StatusCode)
+	}
+
+	var raw []apiCalendarDay
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return nil, fmt.Errorf("decode bangumi calendar: %w", err)
+	}
+
+	days := make([]CalendarDay, 0, len(raw))
+	for _, d := range raw {
+		wd := d.Weekday.ID - 1
+		if wd < 0 || wd > 6 {
+			continue
+		}
+		items := make([]Subject, 0, len(d.Items))
+		for _, it := range d.Items {
+			s := apiSubject{
+				ID:     it.ID,
+				Name:   it.Name,
+				NameCN: it.NameCN,
+				Date:   it.AirDate,
+				Images: it.Images,
+			}.toSubject()
+			s.AirWeekday = wd
+			items = append(items, s)
+		}
+		days = append(days, CalendarDay{
+			Weekday: wd,
+			Label:   d.Weekday.CN,
+			Items:   items,
+		})
+	}
+	return days, nil
 }
 
 func (c *Client) ParseMikanBangumiPage(ctx context.Context, mikanHost, mikanID string) (*MikanDetail, error) {

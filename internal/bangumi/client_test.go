@@ -285,3 +285,55 @@ func TestExtractBangumiIDFromHTML(t *testing.T) {
 		})
 	}
 }
+
+func TestWeekdayFromDateAndCalendar(t *testing.T) {
+	// 2023-09-29 is Friday (4 in 0=Mon..6=Sun).
+	if got := weekdayFromDate("2023-09-29"); got != 4 {
+		t.Fatalf("weekdayFromDate(2023-09-29) = %d, want 4", got)
+	}
+	// 2023-10-01 is Sunday (6 in 0=Mon..6=Sun).
+	if got := weekdayFromDate("2023-10-01"); got != 6 {
+		t.Fatalf("weekdayFromDate(2023-10-01) = %d, want 6", got)
+	}
+	if got := weekdayFromDate("invalid"); got != -1 {
+		t.Fatalf("weekdayFromDate(invalid) = %d, want -1", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/calendar" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[
+			{
+				"weekday": {"id": 5, "cn": "星期五"},
+				"items": [
+					{
+						"id": 400602,
+						"name": "葬送のフリーレン",
+						"name_cn": "葬送的芙莉莲",
+						"air_date": "2023-09-29",
+						"images": {"common": "https://lain.bgm.tv/pic/cover/c/400602.jpg"}
+					}
+				]
+			}
+		]`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(
+		func() config.BangumiConfig { return config.BangumiConfig{BaseURL: srv.URL} },
+		func() config.MikanConfig { return config.MikanConfig{} },
+	)
+
+	days, err := client.GetCalendar(context.Background())
+	if err != nil {
+		t.Fatalf("GetCalendar returned error: %v", err)
+	}
+	if len(days) != 1 || days[0].Weekday != 4 || days[0].Label != "星期五" {
+		t.Fatalf("unexpected days: %+v", days)
+	}
+	if len(days[0].Items) != 1 || days[0].Items[0].ID != 400602 || days[0].Items[0].Year != "2023" || days[0].Items[0].AirWeekday != 4 {
+		t.Fatalf("unexpected calendar item: %+v", days[0].Items)
+	}
+}
