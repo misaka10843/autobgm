@@ -1,0 +1,180 @@
+package rss
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"github.com/misaka10843/autobgm/internal/bangumi"
+	"github.com/misaka10843/autobgm/internal/config"
+	"github.com/misaka10843/autobgm/internal/db"
+	"github.com/misaka10843/autobgm/internal/model"
+	"github.com/misaka10843/autobgm/internal/qbittorrent"
+)
+
+type mockTorrentClient struct {
+	categories []string
+	added      []qbittorrent.AddOptions
+}
+
+func (m *mockTorrentClient) CreateCategory(_ context.Context, name, _ string) error {
+	m.categories = append(m.categories, name)
+	return nil
+}
+
+func (m *mockTorrentClient) AddTorrent(_ context.Context, opts qbittorrent.AddOptions) (string, error) {
+	m.added = append(m.added, opts)
+	return fmt.Sprintf("hash-%d", len(m.added)), nil
+}
+
+func newTestStore(t *testing.T, hosts []string) *config.Store {
+	t.Helper()
+	store, err := config.LoadStore(filepath.Join(t.TempDir(), "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := store.Get()
+	cfg.Mikan.Hosts = hosts
+	cfg.QBittorrent.Category = "autobgm"
+	cfg.QBittorrent.DownloadPath = "/downloads/autobgm"
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func TestSearchMikan(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/Home/Search", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<html><body><ul class="list-inline an-ul">
+			<li>
+				<a href="/Home/Bangumi/3141"><span class="b-lazy" data-src="/images/Bangumi/3141.jpg"></span></a>
+				<div class="an-info"><a class="an-text" title="16bit的感动" href="/Home/Bangumi/3141">16bit的感动</a></div>
+			</li>
+		</ul></body></html>`)
+	})
+	mux.HandleFunc("/Home/Bangumi/3141", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<html><body>
+			<a href="https://bgm.tv/subject/413741">Bangumi</a>
+			<div class="subgroup-text" id="583">
+				<a href="/Home/PublishGroup/100">ANi</a>
+				<a class="mikan-rss" href="/RSS/Bangumi?bangumiId=3141&amp;subgroupId=583">RSS</a>
+			</div>
+		</body></html>`)
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	store := newTestStore(t, []string{srv.URL})
+	svc := NewService(store, nil, nil, nil, nil)
+
+	items, err := svc.SearchMikan(context.Background(), "16bit")
+	if err != nil {
+		t.Fatalf("SearchMikan error: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(items))
+	}
+	got := items[0]
+	if got.MikanID != "3141" || got.Title != "16bit的感动" || got.Subgroup != "ANi" || got.BangumiID != 413741 {
+		t.Fatalf("unexpected item: %+v", got)
+	}
+	if got.Cover != srv.URL+"/images/Bangumi/3141.jpg" {
+		t.Fatalf("unexpected cover: %s", got.Cover)
+	}
+	if got.RSSURL != srv.URL+"/RSS/Bangumi?bangumiId=3141&subgroupId=583" {
+		t.Fatalf("unexpected rss_url: %s", got.RSSURL)
+	}
+}
+
+func TestSyncAllFilterAndDedup(t *testing.T) {
+	mux := http.NewServeMux()
+	var rssURL string
+	mux.HandleFunc("/rss.xml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Mikan</title>
+	<item>
+		<guid>ep1-1080</guid>
+		<title>[ANi] 16bit - 01 [1080P][CHS]</title>
+		<enclosure url="%s/t1.torrent" type="application/x-bittorrent" length="100"/>
+	</item>
+	<item>
+		<guid>ep1-720</guid>
+		<title>[ANi] 16bit - 01 [720P][CHS]</title>
+		<enclosure url="%s/t2.torrent" type="application/x-bittorrent" length="100"/>
+	</item>
+	<item>
+		<guid>ep2-1080</guid>
+		<title>[ANi] 16bit - 02 [1080P][CHS]</title>
+		<enclosure url="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>batch-01-12</guid>
+		<title>[ANi] 16bit - 01-12 合集 [1080P]</title>
+		<enclosure url="%s/batch.torrent" type="application/x-bittorrent" length="100"/>
+	</item>
+</channel></rss>`, rssURL, rssURL, rssURL)
+	})
+	mux.HandleFunc("/t1.torrent", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("fake-torrent-bytes"))
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	rssURL = srv.URL
+
+	ctx := context.Background()
+	database, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	store := newTestStore(t, []string{srv.URL})
+	mockQB := &mockTorrentClient{}
+	bgm := bangumi.NewClient(func() config.BangumiConfig { return store.Get().Bangumi }, func() config.MikanConfig { return store.Get().Mikan })
+	svc := NewService(store, database, mockQB, bgm, nil)
+
+	sub := &model.Subscription{
+		Title:        "16bit的感动",
+		Year:         "2023",
+		Season:       1,
+		BangumiID:    413741,
+		RSSURL:       srv.URL + "/rss.xml",
+		FilterRegex:  "1080P",
+		ExcludeRegex: "合集",
+		Enabled:      true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.SyncAll(ctx); err != nil {
+		t.Fatalf("SyncAll error: %v", err)
+	}
+	if len(mockQB.added) != 2 {
+		t.Fatalf("expected 2 torrents added, got %d", len(mockQB.added))
+	}
+	if string(mockQB.added[0].TorrentBytes) != "fake-torrent-bytes" {
+		t.Fatalf("expected downloaded torrent bytes on first add")
+	}
+	if mockQB.added[1].TorrentURL == "" {
+		t.Fatalf("expected magnet url on second add")
+	}
+	wantTag := fmt.Sprintf("autobgm:sub:%d", sub.ID)
+	if len(mockQB.added[0].Tags) != 1 || mockQB.added[0].Tags[0] != wantTag {
+		t.Fatalf("unexpected tags: %v", mockQB.added[0].Tags)
+	}
+
+	if err := svc.SyncAll(ctx); err != nil {
+		t.Fatalf("second SyncAll error: %v", err)
+	}
+	if len(mockQB.added) != 2 {
+		t.Fatalf("expected dedup to prevent re-adding, got %d total", len(mockQB.added))
+	}
+}

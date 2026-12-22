@@ -1,0 +1,250 @@
+package rss
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mmcdole/gofeed"
+
+	"github.com/misaka10843/autobgm/internal/bangumi"
+	"github.com/misaka10843/autobgm/internal/config"
+	"github.com/misaka10843/autobgm/internal/db"
+	"github.com/misaka10843/autobgm/internal/model"
+	"github.com/misaka10843/autobgm/internal/notifier"
+	"github.com/misaka10843/autobgm/internal/qbittorrent"
+)
+
+type TorrentClient interface {
+	CreateCategory(ctx context.Context, name, savePath string) error
+	AddTorrent(ctx context.Context, opts qbittorrent.AddOptions) (string, error)
+}
+
+type Service struct {
+	store    *config.Store
+	db       *db.DB
+	qb       TorrentClient
+	bgm      *bangumi.Client
+	notifier *notifier.WebhookNotifier
+}
+
+func NewService(store *config.Store, database *db.DB, qb TorrentClient, bgm *bangumi.Client, n *notifier.WebhookNotifier) *Service {
+	return &Service{
+		store:    store,
+		db:       database,
+		qb:       qb,
+		bgm:      bgm,
+		notifier: n,
+	}
+}
+
+func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Subscription) {
+	if sub.MikanID == "" {
+		sub.MikanID = ExtractMikanIDFromRSS(sub.RSSURL)
+	}
+	mikanCfg := s.store.Get().Mikan
+	if sub.MikanID != "" && (sub.BangumiID == 0 || sub.Title == "" || sub.PosterURL == "") {
+		host := "https://mikanani.me"
+		if len(mikanCfg.Hosts) > 0 {
+			host = mikanCfg.Hosts[0]
+		}
+		if detail, err := s.bgm.ParseMikanBangumiPage(ctx, host, sub.MikanID); err == nil {
+			if sub.Title == "" && detail.Title != "" {
+				sub.Title = detail.Title
+			}
+			if sub.PosterURL == "" && detail.PosterURL != "" {
+				sub.PosterURL = detail.PosterURL
+			}
+			if sub.BangumiID == 0 && detail.BangumiID > 0 {
+				sub.BangumiID = detail.BangumiID
+			}
+		}
+	}
+
+	if sub.BangumiID > 0 && (sub.Year == "" || sub.Title == "" || sub.PosterURL == "") {
+		if subj, err := s.bgm.GetSubject(ctx, sub.BangumiID); err == nil {
+			if sub.Title == "" {
+				sub.Title = bangumi.DisplayTitle(*subj)
+			}
+			if sub.Year == "" && subj.Year != "" {
+				sub.Year = subj.Year
+			}
+			if sub.PosterURL == "" && subj.PosterURL != "" {
+				sub.PosterURL = subj.PosterURL
+			}
+		}
+	} else if sub.BangumiID == 0 && sub.Title != "" {
+		if subjects, err := s.bgm.SearchSubjects(ctx, sub.Title, 3); err == nil && len(subjects) > 0 {
+			sub.BangumiID = subjects[0].ID
+			if sub.Year == "" && subjects[0].Year != "" {
+				sub.Year = subjects[0].Year
+			}
+			if sub.PosterURL == "" && subjects[0].PosterURL != "" {
+				sub.PosterURL = subjects[0].PosterURL
+			}
+		}
+	}
+}
+
+func (s *Service) SyncAll(ctx context.Context) error {
+	subs, err := s.db.ListSubscriptions(ctx, true)
+	if err != nil {
+		return err
+	}
+	if len(subs) == 0 {
+		return nil
+	}
+
+	qbCfg := s.store.Get().QBittorrent
+	if qbCfg.Category != "" {
+		if err := s.qb.CreateCategory(ctx, qbCfg.Category, qbCfg.DownloadPath); err != nil {
+			return fmt.Errorf("ensure qb category %s: %w", qbCfg.Category, err)
+		}
+	}
+
+	var firstErr error
+	for _, sub := range subs {
+		if err := s.syncSubscription(ctx, sub); err != nil {
+			_ = s.db.AddActivityLog(ctx, "error", sub.Title, fmt.Sprintf("RSS 同步失败: %v", err))
+			if s.notifier != nil {
+				_ = s.notifier.Send(ctx, notifier.Payload{
+					Event:     "error",
+					Title:     sub.Title,
+					Message:   fmt.Sprintf("RSS 同步失败: %v", err),
+					BangumiID: sub.BangumiID,
+				})
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
+func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) error {
+	cfg := s.store.Get()
+	data, _, err := fetchMikan(ctx, cfg.Mikan, sub.RSSURL)
+	if err != nil {
+		return err
+	}
+
+	feed, err := gofeed.NewParser().ParseString(string(data))
+	if err != nil {
+		return fmt.Errorf("parse rss %s: %w", sub.RSSURL, err)
+	}
+
+	var includeRe, excludeRe *regexp.Regexp
+	if strings.TrimSpace(sub.FilterRegex) != "" {
+		includeRe, err = regexp.Compile("(?i)" + sub.FilterRegex)
+		if err != nil {
+			return fmt.Errorf("compile filter_regex %q: %w", sub.FilterRegex, err)
+		}
+	}
+	if strings.TrimSpace(sub.ExcludeRegex) != "" {
+		excludeRe, err = regexp.Compile("(?i)" + sub.ExcludeRegex)
+		if err != nil {
+			return fmt.Errorf("compile exclude_regex %q: %w", sub.ExcludeRegex, err)
+		}
+	}
+
+	client, err := httpClientWithProxy(cfg.Mikan.Proxy, 20*time.Second)
+	if err != nil {
+		return err
+	}
+
+	subTag := "autobgm:sub:" + strconv.FormatInt(sub.ID, 10)
+	for _, item := range feed.Items {
+		guid := strings.TrimSpace(item.GUID)
+		if guid == "" {
+			guid = strings.TrimSpace(item.Link)
+		}
+		if guid == "" {
+			continue
+		}
+
+		exists, err := s.db.TorrentExists(ctx, guid)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+
+		title := strings.TrimSpace(item.Title)
+		if includeRe != nil && !includeRe.MatchString(title) {
+			continue
+		}
+		if excludeRe != nil && excludeRe.MatchString(title) {
+			continue
+		}
+
+		torrentURL := extractTorrentURL(item)
+		if torrentURL == "" {
+			continue
+		}
+
+		opts := qbittorrent.AddOptions{
+			SavePath: cfg.QBittorrent.DownloadPath,
+			Category: cfg.QBittorrent.Category,
+			Tags:     []string{subTag},
+		}
+		if strings.HasPrefix(torrentURL, "magnet:") {
+			opts.TorrentURL = torrentURL
+		} else {
+			raw, err := doGet(ctx, client, torrentURL)
+			if err != nil {
+				_ = s.db.AddActivityLog(ctx, "error", sub.Title, fmt.Sprintf("下载种子失败 (%s): %v", title, err))
+				continue
+			}
+			opts.TorrentBytes = raw
+		}
+
+		qbHash, err := s.qb.AddTorrent(ctx, opts)
+		rec := &model.TorrentRecord{
+			GUID:           guid,
+			SubscriptionID: sub.ID,
+			Title:          title,
+			TorrentURL:     torrentURL,
+			QBHash:         qbHash,
+			Status:         model.TorrentStatusDownloading,
+		}
+		if err != nil {
+			rec.Status = model.TorrentStatusFailed
+			rec.ErrorMsg = err.Error()
+			_ = s.db.UpsertTorrent(ctx, rec)
+			_ = s.db.AddActivityLog(ctx, "error", sub.Title, fmt.Sprintf("推送 qBittorrent 失败 (%s): %v", title, err))
+			continue
+		}
+
+		if err := s.db.UpsertTorrent(ctx, rec); err != nil {
+			return err
+		}
+		_ = s.db.AddActivityLog(ctx, "push", sub.Title, title)
+		if s.notifier != nil {
+			_ = s.notifier.Send(ctx, notifier.Payload{
+				Event:     "download",
+				Title:     sub.Title,
+				Message:   title,
+				Season:    sub.Season,
+				BangumiID: sub.BangumiID,
+			})
+		}
+	}
+	return nil
+}
+
+func extractTorrentURL(item *gofeed.Item) string {
+	for _, enc := range item.Enclosures {
+		if enc.Type == "application/x-bittorrent" || strings.HasSuffix(strings.ToLower(enc.URL), ".torrent") || strings.HasPrefix(enc.URL, "magnet:") {
+			return enc.URL
+		}
+	}
+	if strings.HasPrefix(item.Link, "magnet:") || strings.HasSuffix(strings.ToLower(item.Link), ".torrent") {
+		return item.Link
+	}
+	return ""
+}
