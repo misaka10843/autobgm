@@ -15,16 +15,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Vet and Test Go
-        run: |
-          go vet ./...
-          go test ./...
-
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -41,6 +31,16 @@ jobs:
         run: |
           pnpm --dir web install --frozen-lockfile
           pnpm --dir web build
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and Test Go
+        run: |
+          go vet ./...
+          go test ./...
 
   docker:
     needs: test
