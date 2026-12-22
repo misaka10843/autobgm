@@ -160,7 +160,13 @@ const excludeRegexResult = computed(() => {
   }
 })
 
-type PreviewStatus = 'matched' | 'excluded' | 'filtered' | 'skipped_start' | 'skipped_local'
+type PreviewStatus =
+  | 'matched'
+  | 'excluded'
+  | 'filtered'
+  | 'skipped_collection'
+  | 'skipped_start'
+  | 'skipped_local'
 
 interface EvaluatedPreviewItem extends RSSPreviewItem {
   status: PreviewStatus
@@ -176,15 +182,18 @@ const evaluatedPreview = computed<EvaluatedPreviewItem[]>(() => {
 
   return rssPreviewItems.value.map((item) => {
     const effectiveEp = item.episode_num >= 0 ? item.episode_num + offset : -1
+    const isRevisionUpgrade = (item.revision || 1) > 1
     let status: PreviewStatus = 'matched'
 
-    if (inc && !inc.test(item.title)) {
+    if (item.is_collection) {
+      status = 'skipped_collection'
+    } else if (inc && !inc.test(item.title)) {
       status = 'filtered'
     } else if (exc && exc.test(item.title)) {
       status = 'excluded'
-    } else if (effectiveEp >= 0 && startEp > 0 && effectiveEp <= startEp) {
+    } else if (effectiveEp >= 0 && !isRevisionUpgrade && startEp > 0 && effectiveEp <= startEp) {
       status = 'skipped_start'
-    } else if (effectiveEp >= 0 && form.skip_existing && localSet.has(effectiveEp)) {
+    } else if (effectiveEp >= 0 && !isRevisionUpgrade && form.skip_existing && localSet.has(effectiveEp)) {
       status = 'skipped_local'
     }
 
@@ -218,6 +227,8 @@ function previewStatusLabel(status: PreviewStatus) {
       return '排除正则'
     case 'filtered':
       return '未匹配包含'
+    case 'skipped_collection':
+      return '合集跳过'
     case 'skipped_start':
       return '<=已下载'
     case 'skipped_local':
@@ -974,6 +985,9 @@ onMounted(() => {
             >
               <MoeBadge v-if="item.effectiveEp >= 0" color="default" variant="flat">
                 E{{ String(item.effectiveEp).padStart(2, '0') }}
+              </MoeBadge>
+              <MoeBadge v-if="item.revision > 1" color="warning" variant="flat">
+                v{{ item.revision }}
               </MoeBadge>
               <MoeBadge :color="previewBadgeColor(item.status)" variant="flat">
                 {{ previewStatusLabel(item.status) }}

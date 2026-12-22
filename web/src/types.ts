@@ -1,6 +1,6 @@
 export type EpisodeType = 'episode' | 'movie'
 
-export type TorrentStatus = 'pending' | 'downloading' | 'renamed' | 'failed'
+export type TorrentStatus = 'pending' | 'downloading' | 'renamed' | 'replaced' | 'failed'
 
 export interface HealthResponse {
   ok: boolean
@@ -70,6 +70,8 @@ export interface RSSPreviewItem {
   season: number
   episode: string
   episode_num: number
+  revision: number
+  is_collection: boolean
   pub_date: string
 }
 

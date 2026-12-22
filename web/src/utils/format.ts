@@ -26,6 +26,8 @@ export function torrentStatusLabel(status: TorrentStatus): string {
       return '下载中'
     case 'renamed':
       return '已整理'
+    case 'replaced':
+      return '已替换'
     case 'failed':
       return '失败'
     default:
@@ -41,6 +43,8 @@ export function torrentStatusColor(status: TorrentStatus): MoeColor {
       return 'info'
     case 'renamed':
       return 'success'
+    case 'replaced':
+      return 'default'
     case 'failed':
       return 'danger'
     default:
@@ -51,6 +55,7 @@ export function torrentStatusColor(status: TorrentStatus): MoeColor {
 export function actionColor(action: string): MoeColor {
   const lower = action.toLowerCase()
   if (lower.includes('error') || lower.includes('fail')) return 'danger'
+  if (lower.includes('upgrade')) return 'warning'
   if (lower.includes('rename') || lower.includes('nfo')) return 'success'
   if (lower.includes('download') || lower.includes('rss')) return 'info'
   return 'default'
