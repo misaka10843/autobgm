@@ -50,7 +50,7 @@ func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request) {
-	var sub model.Subscription
+	sub := model.Subscription{AirWeekday: -1, SkipExisting: true}
 	if err := decodeJSON(r, &sub); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -74,6 +74,66 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusCreated, sub)
+}
+
+func (s *Server) handleResolveSubscription(w http.ResponseWriter, r *http.Request) {
+	sub := model.Subscription{AirWeekday: -1}
+	if err := decodeJSON(r, &sub); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.rss != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		s.rss.ResolveSubscriptionMetadata(ctx, &sub)
+		cancel()
+	}
+	writeJSON(w, http.StatusOK, sub)
+}
+
+func (s *Server) handleScanLocalEpisodes(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title        string            `json:"title"`
+		Year         string            `json:"year"`
+		Season       int               `json:"season"`
+		SeasonOffset int               `json:"season_offset"`
+		EpisodeType  model.EpisodeType `json:"episode_type"`
+		RenameRegex  string            `json:"rename_regex"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	scan := rss.ScanLocalEpisodes(
+		s.store.Get().QBittorrent.LocalMediaPath,
+		req.Title,
+		req.Year,
+		req.Season,
+		req.SeasonOffset,
+		req.EpisodeType,
+		req.RenameRegex,
+	)
+	writeJSON(w, http.StatusOK, scan)
+}
+
+func (s *Server) handlePreviewRSS(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RSSURL      string `json:"rss_url"`
+		RenameRegex string `json:"rename_regex"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.RSSURL) == "" {
+		writeError(w, http.StatusBadRequest, "rss_url is required")
+		return
+	}
+	items, err := s.rss.PreviewRSS(r.Context(), req.RSSURL, req.RenameRegex)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +216,18 @@ func (s *Server) handleSearchBangumi(w http.ResponseWriter, r *http.Request) {
 		items = []bangumi.Subject{}
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleBangumiCalendar(w http.ResponseWriter, r *http.Request) {
+	days, err := s.bgm.GetCalendar(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if days == nil {
+		days = []bangumi.CalendarDay{}
+	}
+	writeJSON(w, http.StatusOK, days)
 }
 
 func (s *Server) handleListTorrents(w http.ResponseWriter, r *http.Request) {

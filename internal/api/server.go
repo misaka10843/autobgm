@@ -52,11 +52,15 @@ func NewServer(
 
 	mux.HandleFunc("GET /api/subscriptions", s.handleListSubscriptions)
 	mux.HandleFunc("POST /api/subscriptions", s.handleCreateSubscription)
+	mux.HandleFunc("POST /api/subscriptions/resolve", s.handleResolveSubscription)
+	mux.HandleFunc("POST /api/subscriptions/scan-local", s.handleScanLocalEpisodes)
 	mux.HandleFunc("PUT /api/subscriptions/{id}", s.handleUpdateSubscription)
 	mux.HandleFunc("DELETE /api/subscriptions/{id}", s.handleDeleteSubscription)
 
+	mux.HandleFunc("POST /api/rss/preview", s.handlePreviewRSS)
 	mux.HandleFunc("GET /api/mikan/search", s.handleSearchMikan)
 	mux.HandleFunc("GET /api/bangumi/search", s.handleSearchBangumi)
+	mux.HandleFunc("GET /api/bangumi/calendar", s.handleBangumiCalendar)
 
 	mux.HandleFunc("GET /api/torrents", s.handleListTorrents)
 	mux.HandleFunc("GET /api/logs", s.handleListLogs)

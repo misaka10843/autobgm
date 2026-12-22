@@ -158,3 +158,49 @@ func TestConfigAndLibraryDryRun(t *testing.T) {
 		t.Fatalf("unexpected dry-run items: %+v", items)
 	}
 }
+
+func TestScanLocalEpisodesEndpoint(t *testing.T) {
+	srv, store, _ := newTestServer(t)
+	mediaRoot := t.TempDir()
+	cfg := store.Get()
+	cfg.QBittorrent.LocalMediaPath = mediaRoot
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	seasonDir := filepath.Join(mediaRoot, "Frieren (2023)", "Season 1")
+	if err := os.MkdirAll(seasonDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"S01E01.mp4", "S01E03.mp4"} {
+		if err := os.WriteFile(filepath.Join(seasonDir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"title":        "Frieren",
+		"year":         "2023",
+		"season":       1,
+		"episode_type": "episode",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/subscriptions/scan-local", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Exists     bool  `json:"exists"`
+		Episodes   []int `json:"episodes"`
+		MaxEpisode int   `json:"max_episode"`
+		Missing    []int `json:"missing"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Exists || resp.MaxEpisode != 3 || len(resp.Episodes) != 2 || len(resp.Missing) != 1 || resp.Missing[0] != 2 {
+		t.Fatalf("unexpected scan response: %+v", resp)
+	}
+}

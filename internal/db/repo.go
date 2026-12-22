@@ -24,10 +24,12 @@ func (d *DB) CreateSubscription(ctx context.Context, sub *model.Subscription) er
 		INSERT INTO subscriptions (
 			title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
+			start_episode, skip_existing, air_weekday,
 			episode_type, poster_url, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sub.Title, sub.Year, sub.Season, sub.BangumiID, sub.MikanID, sub.RSSURL, sub.Subgroup,
 		sub.FilterRegex, sub.ExcludeRegex, sub.RenameRegex, sub.EpisodeOffset, sub.SeasonOffset,
+		sub.StartEpisode, boolToInt(sub.SkipExisting), sub.AirWeekday,
 		string(sub.EpisodeType), sub.PosterURL, boolToInt(sub.Enabled), now, now,
 	)
 	if err != nil {
@@ -49,10 +51,12 @@ func (d *DB) UpdateSubscription(ctx context.Context, sub *model.Subscription) er
 		UPDATE subscriptions SET
 			title=?, year=?, season=?, bangumi_id=?, mikan_id=?, rss_url=?, subgroup=?,
 			filter_regex=?, exclude_regex=?, rename_regex=?, episode_offset=?, season_offset=?,
+			start_episode=?, skip_existing=?, air_weekday=?,
 			episode_type=?, poster_url=?, enabled=?, updated_at=?
 		WHERE id=?`,
 		sub.Title, sub.Year, sub.Season, sub.BangumiID, sub.MikanID, sub.RSSURL, sub.Subgroup,
 		sub.FilterRegex, sub.ExcludeRegex, sub.RenameRegex, sub.EpisodeOffset, sub.SeasonOffset,
+		sub.StartEpisode, boolToInt(sub.SkipExisting), sub.AirWeekday,
 		string(sub.EpisodeType), sub.PosterURL, boolToInt(sub.Enabled), now, sub.ID,
 	)
 	if err != nil {
@@ -88,6 +92,7 @@ func (d *DB) GetSubscription(ctx context.Context, id int64) (*model.Subscription
 	row := d.sql.QueryRowContext(ctx, `
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
+			start_episode, skip_existing, air_weekday,
 			episode_type, poster_url, enabled, created_at, updated_at
 		FROM subscriptions WHERE id=?`, id)
 	sub, err := scanSubscription(row)
@@ -101,6 +106,7 @@ func (d *DB) ListSubscriptions(ctx context.Context, enabledOnly bool) ([]model.S
 	query := `
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
+			start_episode, skip_existing, air_weekday,
 			episode_type, poster_url, enabled, created_at, updated_at
 		FROM subscriptions`
 	if enabledOnly {
@@ -259,14 +265,16 @@ type scanner interface {
 func scanSubscription(s scanner) (*model.Subscription, error) {
 	var sub model.Subscription
 	var epType string
-	var enabled int
+	var skipExisting, enabled int
 	if err := s.Scan(
 		&sub.ID, &sub.Title, &sub.Year, &sub.Season, &sub.BangumiID, &sub.MikanID, &sub.RSSURL, &sub.Subgroup,
 		&sub.FilterRegex, &sub.ExcludeRegex, &sub.RenameRegex, &sub.EpisodeOffset, &sub.SeasonOffset,
+		&sub.StartEpisode, &skipExisting, &sub.AirWeekday,
 		&epType, &sub.PosterURL, &enabled, &sub.CreatedAt, &sub.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
+	sub.SkipExisting = skipExisting != 0
 	sub.EpisodeType = model.EpisodeType(epType)
 	sub.Enabled = enabled != 0
 	return &sub, nil

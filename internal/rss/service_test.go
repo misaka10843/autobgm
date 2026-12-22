@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/misaka10843/autobgm/internal/bangumi"
@@ -176,5 +178,109 @@ func TestSyncAllFilterAndDedup(t *testing.T) {
 	}
 	if len(mockQB.added) != 2 {
 		t.Fatalf("expected dedup to prevent re-adding, got %d total", len(mockQB.added))
+	}
+}
+
+func TestScanLocalEpisodesAndPreviewRSS(t *testing.T) {
+	mediaRoot := t.TempDir()
+	seasonDir := filepath.Join(mediaRoot, "Sample (2025)", "Season 1")
+	if err := os.MkdirAll(seasonDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"S01E01.mp4", "S01E02.mp4", "S01E03.mp4", "S01E05.mp4", "S01E01.zh-Hans.ass"} {
+		if err := os.WriteFile(filepath.Join(seasonDir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scan := ScanLocalEpisodes(mediaRoot, "Sample", "2025", 1, 0, model.EpisodeTypeSeries, "")
+	if !scan.Exists || scan.MaxEpisode != 5 {
+		t.Fatalf("unexpected scan: %+v", scan)
+	}
+	if !reflect.DeepEqual(scan.Episodes, []int{1, 2, 3, 5}) {
+		t.Fatalf("unexpected episodes: %v", scan.Episodes)
+	}
+	if !reflect.DeepEqual(scan.Missing, []int{4}) {
+		t.Fatalf("unexpected missing: %v", scan.Missing)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Mikan</title>
+	<item>
+		<guid>g1</guid>
+		<title>[ANi] Sample - 01 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>g2</guid>
+		<title>[ANi] Sample - 02 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:1123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>g4</guid>
+		<title>[ANi] Sample - 04 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:2123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>g5</guid>
+		<title>[ANi] Sample - 05 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:3123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+	<item>
+		<guid>g6</guid>
+		<title>[ANi] Sample - 06 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:4123456789abcdef0123456789abcdef01234567" type="application/x-bittorrent" length="0"/>
+	</item>
+</channel></rss>`)
+	}))
+	defer srv.Close()
+
+	store := newTestStore(t, []string{srv.URL})
+	cfg := store.Get()
+	cfg.QBittorrent.LocalMediaPath = mediaRoot
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	database, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	mockQB := &mockTorrentClient{}
+	svc := NewService(store, database, mockQB, nil, nil)
+
+	preview, err := svc.PreviewRSS(ctx, srv.URL+"/rss.xml", "")
+	if err != nil {
+		t.Fatalf("PreviewRSS error: %v", err)
+	}
+	if len(preview) != 5 || preview[2].EpisodeNum != 4 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+
+	// StartEpisode=1 skips E01; SkipExisting skips E02 & E05 while gap-filling E04 and downloading E06.
+	sub := &model.Subscription{
+		Title:        "Sample",
+		Year:         "2025",
+		Season:       1,
+		RSSURL:       srv.URL + "/rss.xml",
+		StartEpisode: 1,
+		SkipExisting: true,
+		AirWeekday:   -1,
+		Enabled:      true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.SyncAll(ctx); err != nil {
+		t.Fatalf("SyncAll error: %v", err)
+	}
+	if len(mockQB.added) != 2 {
+		t.Fatalf("expected 2 torrents (E04 gap + E06 new), got %d", len(mockQB.added))
 	}
 }

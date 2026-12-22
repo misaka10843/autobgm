@@ -15,8 +15,18 @@ import (
 	"github.com/misaka10843/autobgm/internal/db"
 	"github.com/misaka10843/autobgm/internal/model"
 	"github.com/misaka10843/autobgm/internal/notifier"
+	"github.com/misaka10843/autobgm/internal/parser"
 	"github.com/misaka10843/autobgm/internal/qbittorrent"
 )
+
+type PreviewItem struct {
+	Title      string `json:"title"`
+	GUID       string `json:"guid"`
+	Season     int    `json:"season"`
+	Episode    string `json:"episode"`
+	EpisodeNum int    `json:"episode_num"`
+	PubDate    string `json:"pub_date"`
+}
 
 type TorrentClient interface {
 	CreateCategory(ctx context.Context, name, savePath string) error
@@ -64,7 +74,7 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 		}
 	}
 
-	if sub.BangumiID > 0 && (sub.Year == "" || sub.Title == "" || sub.PosterURL == "") {
+	if sub.BangumiID > 0 && (sub.Year == "" || sub.Title == "" || sub.PosterURL == "" || sub.AirWeekday < 0) {
 		if subj, err := s.bgm.GetSubject(ctx, sub.BangumiID); err == nil {
 			if sub.Title == "" {
 				sub.Title = bangumi.DisplayTitle(*subj)
@@ -74,6 +84,9 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 			}
 			if sub.PosterURL == "" && subj.PosterURL != "" {
 				sub.PosterURL = subj.PosterURL
+			}
+			if sub.AirWeekday < 0 && subj.AirWeekday >= 0 {
+				sub.AirWeekday = subj.AirWeekday
 			}
 		}
 	} else if sub.BangumiID == 0 && sub.Title != "" {
@@ -85,8 +98,41 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 			if sub.PosterURL == "" && subjects[0].PosterURL != "" {
 				sub.PosterURL = subjects[0].PosterURL
 			}
+			if sub.AirWeekday < 0 && subjects[0].AirWeekday >= 0 {
+				sub.AirWeekday = subjects[0].AirWeekday
+			}
 		}
 	}
+}
+
+func (s *Service) PreviewRSS(ctx context.Context, rssURL, renameRegex string) ([]PreviewItem, error) {
+	cfg := s.store.Get()
+	data, _, err := fetchMikan(ctx, cfg.Mikan, rssURL)
+	if err != nil {
+		return nil, err
+	}
+	feed, err := gofeed.NewParser().ParseString(string(data))
+	if err != nil {
+		return nil, fmt.Errorf("parse rss %s: %w", rssURL, err)
+	}
+	items := make([]PreviewItem, 0, len(feed.Items))
+	for _, item := range feed.Items {
+		title := strings.TrimSpace(item.Title)
+		guid := strings.TrimSpace(item.GUID)
+		if guid == "" {
+			guid = strings.TrimSpace(item.Link)
+		}
+		parsed := parser.ParseRelease(title, renameRegex)
+		items = append(items, PreviewItem{
+			Title:      title,
+			GUID:       guid,
+			Season:     parsed.Season,
+			Episode:    parsed.Episode,
+			EpisodeNum: parsed.EpisodeNum,
+			PubDate:    strings.TrimSpace(item.Published),
+		})
+	}
+	return items, nil
 }
 
 func (s *Service) SyncAll(ctx context.Context) error {
@@ -156,6 +202,25 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 		return err
 	}
 
+	var localEpSet map[int]bool
+	if sub.SkipExisting && cfg.QBittorrent.LocalMediaPath != "" {
+		scan := ScanLocalEpisodes(
+			cfg.QBittorrent.LocalMediaPath,
+			sub.Title,
+			sub.Year,
+			sub.Season,
+			sub.SeasonOffset,
+			sub.EpisodeType,
+			sub.RenameRegex,
+		)
+		if len(scan.Episodes) > 0 {
+			localEpSet = make(map[int]bool, len(scan.Episodes))
+			for _, ep := range scan.Episodes {
+				localEpSet[ep] = true
+			}
+		}
+	}
+
 	subTag := "autobgm:sub:" + strconv.FormatInt(sub.ID, 10)
 	for _, item := range feed.Items {
 		guid := strings.TrimSpace(item.GUID)
@@ -180,6 +245,19 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 		}
 		if excludeRe != nil && excludeRe.MatchString(title) {
 			continue
+		}
+
+		if sub.StartEpisode > 0 || localEpSet != nil {
+			parsed := parser.ParseRelease(title, sub.RenameRegex)
+			if parsed.EpisodeNum >= 0 {
+				effectiveEp := parsed.EpisodeNum + sub.EpisodeOffset
+				if sub.StartEpisode > 0 && effectiveEp <= sub.StartEpisode {
+					continue
+				}
+				if localEpSet != nil && localEpSet[effectiveEp] {
+					continue
+				}
+			}
 		}
 
 		torrentURL := extractTorrentURL(item)

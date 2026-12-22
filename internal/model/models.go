@@ -32,6 +32,9 @@ type Subscription struct {
 	RenameRegex   string      `json:"rename_regex"`
 	EpisodeOffset int         `json:"episode_offset"`
 	SeasonOffset  int         `json:"season_offset"`
+	StartEpisode  int         `json:"start_episode"`
+	SkipExisting  bool        `json:"skip_existing"`
+	AirWeekday    int         `json:"air_weekday"`
 	EpisodeType   EpisodeType `json:"episode_type"`
 	PosterURL     string      `json:"poster_url"`
 	Enabled       bool        `json:"enabled"`
