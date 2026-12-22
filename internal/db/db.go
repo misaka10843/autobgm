@@ -1,0 +1,88 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+const schemaSQL = `
+CREATE TABLE IF NOT EXISTS subscriptions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	title TEXT NOT NULL,
+	year TEXT NOT NULL DEFAULT '',
+	season INTEGER NOT NULL DEFAULT 1,
+	bangumi_id INTEGER NOT NULL DEFAULT 0,
+	mikan_id TEXT NOT NULL DEFAULT '',
+	rss_url TEXT NOT NULL,
+	subgroup TEXT NOT NULL DEFAULT '',
+	filter_regex TEXT NOT NULL DEFAULT '',
+	exclude_regex TEXT NOT NULL DEFAULT '',
+	rename_regex TEXT NOT NULL DEFAULT '',
+	episode_offset INTEGER NOT NULL DEFAULT 0,
+	season_offset INTEGER NOT NULL DEFAULT 0,
+	episode_type TEXT NOT NULL DEFAULT 'episode',
+	poster_url TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS torrents (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	guid TEXT NOT NULL UNIQUE,
+	subscription_id INTEGER NOT NULL,
+	title TEXT NOT NULL,
+	torrent_url TEXT NOT NULL,
+	qb_hash TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	error_msg TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	FOREIGN KEY(subscription_id) REFERENCES subscriptions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_torrents_qb_hash ON torrents(qb_hash);
+CREATE INDEX IF NOT EXISTS idx_torrents_sub_id ON torrents(subscription_id);
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	action TEXT NOT NULL,
+	anime_title TEXT NOT NULL DEFAULT '',
+	detail TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_logs_created ON activity_logs(created_at DESC);
+`
+
+type DB struct {
+	sql *sql.DB
+}
+
+func Open(ctx context.Context, path string) (*DB, error) {
+	if path != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, fmt.Errorf("create db dir: %w", err)
+		}
+	}
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)", path)
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+	}
+	conn.SetMaxOpenConns(1)
+	if _, err := conn.ExecContext(ctx, schemaSQL); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
+	return &DB{sql: conn}, nil
+}
+
+func (d *DB) Close() error {
+	return d.sql.Close()
+}
