@@ -3,9 +3,11 @@ package api
 import (
 	"encoding/json"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/misaka10843/autobgm/internal/bangumi"
 	"github.com/misaka10843/autobgm/internal/config"
@@ -80,8 +82,48 @@ func NewServer(
 		mux.Handle("/", spaHandler(distFS))
 	}
 
-	s.handler = mux
+	s.handler = logMiddleware(mux)
 	return s
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func logMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		dur := time.Since(start).Round(time.Millisecond)
+		args := []any{
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", sw.status,
+			"duration", dur,
+		}
+		if r.URL.RawQuery != "" {
+			args = append(args, "query", r.URL.RawQuery)
+		}
+		switch {
+		case sw.status >= 500:
+			slog.Error("api request", args...)
+		case sw.status >= 400:
+			slog.Warn("api request", args...)
+		default:
+			slog.Info("api request", args...)
+		}
+	})
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +164,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
+	slog.Warn("api error", "status", status, "error", msg)
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 

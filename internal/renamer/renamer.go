@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -68,6 +69,7 @@ func (s *Service) ProcessCompleted(ctx context.Context) error {
 			continue
 		}
 		if err := s.processTorrent(ctx, cfg, t); err != nil {
+			slog.Error("process torrent failed", "hash", t.Hash, "name", t.Name, "err", err)
 			_ = s.db.UpdateTorrentStatusByHash(ctx, t.Hash, model.TorrentStatusFailed, err.Error())
 			_ = s.db.AddActivityLog(ctx, "error", t.Name, fmt.Sprintf("重命名失败: %v", err))
 			if s.notifier != nil {
@@ -104,6 +106,7 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 	if created, err := nfo.EnsureTVShowNFO(localAnimeDir, sub.BangumiID); err != nil {
 		return fmt.Errorf("write tvshow.nfo: %w", err)
 	} else if created {
+		slog.Info("created tvshow.nfo", "title", sub.Title, "dir", localAnimeDir, "bangumi_id", sub.BangumiID)
 		_ = s.db.AddActivityLog(ctx, "nfo", sub.Title, fmt.Sprintf("生成 tvshow.nfo (bangumiid=%d)", sub.BangumiID))
 	}
 
@@ -133,6 +136,7 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 	}
 
 	if normalizePath(t.SavePath) != normalizePath(targetQBDir) {
+		slog.Info("moving torrent", "hash", t.Hash, "from", t.SavePath, "to", targetQBDir)
 		if err := s.qb.SetLocation(ctx, t.Hash, targetQBDir); err != nil {
 			return fmt.Errorf("move torrent %s to %s: %w", t.Hash, targetQBDir, err)
 		}
@@ -176,6 +180,7 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 
 		if err := s.qb.RenameFile(ctx, t.Hash, f.Name, targetRel); err != nil {
 			if errors.Is(err, qbittorrent.ErrDestinationExists) {
+				slog.Warn("rename skipped, destination exists", "hash", t.Hash, "target", targetRel)
 				_ = s.db.AddActivityLog(ctx, "skip", sub.Title, fmt.Sprintf("目标文件已存在: %s", targetRel))
 				continue
 			}
@@ -183,6 +188,7 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 		}
 		renamedCount++
 		lastNewName = newName
+		slog.Info("renamed torrent file", "hash", t.Hash, "from", filepath.Base(f.Name), "to", newName)
 		_ = s.db.AddActivityLog(ctx, "rename", sub.Title, fmt.Sprintf("%s -> %s", filepath.Base(f.Name), newName))
 	}
 

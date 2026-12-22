@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -94,11 +95,11 @@ func (s *Scheduler) rebuildLocked() error {
 }
 
 func (s *Scheduler) RunRSS(ctx context.Context) error {
-	return s.runTask(ctx, &s.rssStatus, s.rssFn)
+	return s.runTask(ctx, "rss", &s.rssStatus, s.rssFn)
 }
 
 func (s *Scheduler) RunRename(ctx context.Context) error {
-	return s.runTask(ctx, &s.renameStatus, s.renameFn)
+	return s.runTask(ctx, "rename", &s.renameStatus, s.renameFn)
 }
 
 func (s *Scheduler) Status() StatusSnapshot {
@@ -110,7 +111,7 @@ func (s *Scheduler) Status() StatusSnapshot {
 	}
 }
 
-func (s *Scheduler) runTask(ctx context.Context, st *TaskStatus, fn func(context.Context) error) error {
+func (s *Scheduler) runTask(ctx context.Context, name string, st *TaskStatus, fn func(context.Context) error) error {
 	s.mu.Lock()
 	if st.Running {
 		s.mu.Unlock()
@@ -120,7 +121,10 @@ func (s *Scheduler) runTask(ctx context.Context, st *TaskStatus, fn func(context
 	st.Status = "running"
 	s.mu.Unlock()
 
+	start := time.Now()
+	slog.Info("scheduler task started", "task", name)
 	err := fn(ctx)
+	dur := time.Since(start).Round(time.Millisecond)
 	now := time.Now().UTC()
 
 	s.mu.Lock()
@@ -129,9 +133,11 @@ func (s *Scheduler) runTask(ctx context.Context, st *TaskStatus, fn func(context
 	if err != nil {
 		st.Status = "error"
 		st.Error = err.Error()
+		slog.Error("scheduler task failed", "task", name, "duration", dur, "err", err)
 	} else {
 		st.Status = "ok"
 		st.Error = ""
+		slog.Info("scheduler task finished", "task", name, "duration", dur)
 	}
 	s.mu.Unlock()
 	return err

@@ -337,3 +337,32 @@ func TestWeekdayFromDateAndCalendar(t *testing.T) {
 		t.Fatalf("unexpected calendar item: %+v", days[0].Items)
 	}
 }
+
+func TestGetSubjectWithProxy(t *testing.T) {
+	proxyHit := false
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHit = true
+		if r.URL.Path != "/v0/subjects/413741" {
+			t.Errorf("unexpected proxied path %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":413741,"name":"16bitセンセーション","name_cn":"16bit的感动","date":"2023-10-04"}`))
+	}))
+	defer proxySrv.Close()
+
+	client := NewClient(
+		func() config.BangumiConfig { return config.BangumiConfig{BaseURL: "http://api.bgm.invalid"} },
+		func() config.MikanConfig { return config.MikanConfig{Proxy: proxySrv.URL} },
+	)
+
+	subj, err := client.GetSubject(context.Background(), 413741)
+	if err != nil {
+		t.Fatalf("GetSubject with proxy error: %v", err)
+	}
+	if !proxyHit {
+		t.Fatal("expected Bangumi GetSubject to go through configured proxy")
+	}
+	if subj.Year != "2023" || subj.AirWeekday != 2 {
+		t.Fatalf("unexpected subject: %+v", subj)
+	}
+}

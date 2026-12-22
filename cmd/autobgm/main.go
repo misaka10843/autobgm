@@ -24,6 +24,10 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	})))
+
 	defaultCfg := os.Getenv("AUTOBGM_CONFIG")
 	if defaultCfg == "" {
 		defaultCfg = "./config.yaml"

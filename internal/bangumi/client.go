@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -122,20 +123,26 @@ func (c *Client) GetSubject(ctx context.Context, id int) (*Subject, error) {
 	}
 
 	reqURL := fmt.Sprintf("%s/v0/subjects/%d", baseURL, id)
+	httpClient, proxyEnabled, err := c.httpClientWithProxy()
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create bangumi subject request: %w", err)
 	}
 	setBangumiHeaders(req, cfg.AccessToken)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
+		slog.Warn("bangumi subject request failed", "id", id, "url", reqURL, "proxy", proxyEnabled, "err", err)
 		return nil, fmt.Errorf("fetch bangumi subject %d: %w", id, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		io.Copy(io.Discard, resp.Body)
+		slog.Warn("bangumi subject bad status", "id", id, "url", reqURL, "proxy", proxyEnabled, "status", resp.StatusCode)
 		return nil, fmt.Errorf("bangumi subject %d returned HTTP %d", id, resp.StatusCode)
 	}
 
@@ -144,6 +151,7 @@ func (c *Client) GetSubject(ctx context.Context, id int) (*Subject, error) {
 		return nil, fmt.Errorf("decode bangumi subject %d: %w", id, err)
 	}
 	s := raw.toSubject()
+	slog.Info("fetched bangumi subject", "id", s.ID, "year", s.Year, "weekday", s.AirWeekday, "proxy", proxyEnabled)
 	return &s, nil
 }
 
@@ -179,6 +187,10 @@ func (c *Client) SearchSubjects(ctx context.Context, keyword string, limit int) 
 	}
 
 	reqURL := fmt.Sprintf("%s/v0/search/subjects?limit=%d", baseURL, limit)
+	httpClient, proxyEnabled, err := c.httpClientWithProxy()
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("create bangumi search request: %w", err)
@@ -186,14 +198,16 @@ func (c *Client) SearchSubjects(ctx context.Context, keyword string, limit int) 
 	setBangumiHeaders(req, cfg.AccessToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
+		slog.Warn("bangumi search failed", "keyword", keyword, "url", reqURL, "proxy", proxyEnabled, "err", err)
 		return nil, fmt.Errorf("search bangumi subjects: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		io.Copy(io.Discard, resp.Body)
+		slog.Warn("bangumi search bad status", "keyword", keyword, "url", reqURL, "proxy", proxyEnabled, "status", resp.StatusCode)
 		return nil, fmt.Errorf("bangumi search returned HTTP %d", resp.StatusCode)
 	}
 
@@ -206,6 +220,7 @@ func (c *Client) SearchSubjects(ctx context.Context, keyword string, limit int) 
 	for _, item := range raw.Data {
 		subjects = append(subjects, item.toSubject())
 	}
+	slog.Info("searched bangumi subjects", "keyword", keyword, "count", len(subjects), "proxy", proxyEnabled)
 	return subjects, nil
 }
 
@@ -230,20 +245,27 @@ func (c *Client) GetCalendar(ctx context.Context) ([]CalendarDay, error) {
 		return nil, fmt.Errorf("bangumi base url is empty")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/calendar", nil)
+	reqURL := baseURL + "/calendar"
+	httpClient, proxyEnabled, err := c.httpClientWithProxy()
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create bangumi calendar request: %w", err)
 	}
 	setBangumiHeaders(req, cfg.AccessToken)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
+		slog.Warn("bangumi calendar request failed", "url", reqURL, "proxy", proxyEnabled, "err", err)
 		return nil, fmt.Errorf("fetch bangumi calendar: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		io.Copy(io.Discard, resp.Body)
+		slog.Warn("bangumi calendar bad status", "url", reqURL, "proxy", proxyEnabled, "status", resp.StatusCode)
 		return nil, fmt.Errorf("bangumi calendar returned HTTP %d", resp.StatusCode)
 	}
 
@@ -288,7 +310,7 @@ func (c *Client) ParseMikanBangumiPage(ctx context.Context, mikanHost, mikanID s
 		return nil, fmt.Errorf("mikan id is empty")
 	}
 
-	httpClient, err := c.mikanHTTPClient()
+	httpClient, proxyEnabled, err := c.httpClientWithProxy()
 	if err != nil {
 		return nil, err
 	}
@@ -302,12 +324,14 @@ func (c *Client) ParseMikanBangumiPage(ctx context.Context, mikanHost, mikanID s
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		slog.Warn("mikan bangumi page request failed", "mikan_id", mikanID, "url", pageURL, "proxy", proxyEnabled, "err", err)
 		return nil, fmt.Errorf("fetch mikan page %s: %w", pageURL, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		io.Copy(io.Discard, resp.Body)
+		slog.Warn("mikan bangumi page bad status", "mikan_id", mikanID, "url", pageURL, "proxy", proxyEnabled, "status", resp.StatusCode)
 		return nil, fmt.Errorf("mikan page %s returned HTTP %d", pageURL, resp.StatusCode)
 	}
 
@@ -325,12 +349,14 @@ func (c *Client) ParseMikanBangumiPage(ctx context.Context, mikanHost, mikanID s
 	title, rawPoster := extractMikanPageFields(doc)
 	posterURL := resolveURL(host, rawPoster)
 
-	return &MikanDetail{
+	detail := &MikanDetail{
 		MikanID:   mikanID,
 		Title:     title,
 		PosterURL: posterURL,
 		BangumiID: ExtractBangumiIDFromHTML(htmlContent),
-	}, nil
+	}
+	slog.Info("parsed mikan bangumi page", "mikan_id", mikanID, "bangumi_id", detail.BangumiID, "title", detail.Title, "proxy", proxyEnabled)
+	return detail, nil
 }
 
 func ExtractBangumiIDFromHTML(htmlContent string) int {
@@ -360,24 +386,24 @@ func setBangumiHeaders(req *http.Request, token string) {
 	}
 }
 
-func (c *Client) mikanHTTPClient() (*http.Client, error) {
+func (c *Client) httpClientWithProxy() (*http.Client, bool, error) {
 	if c.mikanCfgFn == nil {
-		return c.httpClient, nil
+		return c.httpClient, false, nil
 	}
 	proxyStr := strings.TrimSpace(c.mikanCfgFn().Proxy)
 	if proxyStr == "" {
-		return c.httpClient, nil
+		return c.httpClient, false, nil
 	}
 	proxyURL, err := url.Parse(proxyStr)
 	if err != nil {
-		return nil, fmt.Errorf("parse mikan proxy url: %w", err)
+		return nil, false, fmt.Errorf("parse proxy url: %w", err)
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = http.ProxyURL(proxyURL)
 	return &http.Client{
 		Timeout:   15 * time.Second,
 		Transport: tr,
-	}, nil
+	}, true, nil
 }
 
 func extractMikanPageFields(doc *html.Node) (title, posterURL string) {

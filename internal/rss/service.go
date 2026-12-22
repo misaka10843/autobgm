@@ -3,6 +3,7 @@ package rss
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -61,7 +62,9 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 		if len(mikanCfg.Hosts) > 0 {
 			host = mikanCfg.Hosts[0]
 		}
-		if detail, err := s.bgm.ParseMikanBangumiPage(ctx, host, sub.MikanID); err == nil {
+		if detail, err := s.bgm.ParseMikanBangumiPage(ctx, host, sub.MikanID); err != nil {
+			slog.Warn("resolve mikan bangumi page failed", "mikan_id", sub.MikanID, "host", host, "err", err)
+		} else {
 			if sub.Title == "" && detail.Title != "" {
 				sub.Title = detail.Title
 			}
@@ -75,7 +78,9 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 	}
 
 	if sub.BangumiID > 0 && (sub.Year == "" || sub.Title == "" || sub.PosterURL == "" || sub.AirWeekday < 0) {
-		if subj, err := s.bgm.GetSubject(ctx, sub.BangumiID); err == nil {
+		if subj, err := s.bgm.GetSubject(ctx, sub.BangumiID); err != nil {
+			slog.Warn("resolve bangumi subject failed", "bangumi_id", sub.BangumiID, "err", err)
+		} else {
 			if sub.Title == "" {
 				sub.Title = bangumi.DisplayTitle(*subj)
 			}
@@ -90,7 +95,9 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 			}
 		}
 	} else if sub.BangumiID == 0 && sub.Title != "" {
-		if subjects, err := s.bgm.SearchSubjects(ctx, sub.Title, 3); err == nil && len(subjects) > 0 {
+		if subjects, err := s.bgm.SearchSubjects(ctx, sub.Title, 3); err != nil {
+			slog.Warn("resolve bangumi search failed", "title", sub.Title, "err", err)
+		} else if len(subjects) > 0 {
 			sub.BangumiID = subjects[0].ID
 			if sub.Year == "" && subjects[0].Year != "" {
 				sub.Year = subjects[0].Year
@@ -103,16 +110,25 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 			}
 		}
 	}
+	slog.Info("resolved subscription metadata",
+		"title", sub.Title,
+		"year", sub.Year,
+		"mikan_id", sub.MikanID,
+		"bangumi_id", sub.BangumiID,
+		"air_weekday", sub.AirWeekday,
+	)
 }
 
 func (s *Service) PreviewRSS(ctx context.Context, rssURL, renameRegex string) ([]PreviewItem, error) {
 	cfg := s.store.Get()
 	data, _, err := fetchMikan(ctx, cfg.Mikan, rssURL)
 	if err != nil {
+		slog.Warn("preview rss fetch failed", "url", rssURL, "err", err)
 		return nil, err
 	}
 	feed, err := gofeed.NewParser().ParseString(string(data))
 	if err != nil {
+		slog.Warn("preview rss parse failed", "url", rssURL, "err", err)
 		return nil, fmt.Errorf("parse rss %s: %w", rssURL, err)
 	}
 	items := make([]PreviewItem, 0, len(feed.Items))
@@ -132,6 +148,7 @@ func (s *Service) PreviewRSS(ctx context.Context, rssURL, renameRegex string) ([
 			PubDate:    strings.TrimSpace(item.Published),
 		})
 	}
+	slog.Info("previewed rss feed", "url", rssURL, "items", len(items))
 	return items, nil
 }
 
@@ -151,9 +168,11 @@ func (s *Service) SyncAll(ctx context.Context) error {
 		}
 	}
 
+	slog.Info("rss sync starting", "subscriptions", len(subs))
 	var firstErr error
 	for _, sub := range subs {
 		if err := s.syncSubscription(ctx, sub); err != nil {
+			slog.Error("rss sync failed", "sub_id", sub.ID, "title", sub.Title, "err", err)
 			_ = s.db.AddActivityLog(ctx, "error", sub.Title, fmt.Sprintf("RSS 同步失败: %v", err))
 			if s.notifier != nil {
 				_ = s.notifier.Send(ctx, notifier.Payload{
@@ -168,6 +187,7 @@ func (s *Service) SyncAll(ctx context.Context) error {
 			}
 		}
 	}
+	slog.Info("rss sync finished", "has_error", firstErr != nil)
 	return firstErr
 }
 
@@ -293,6 +313,7 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 		if err != nil {
 			rec.Status = model.TorrentStatusFailed
 			rec.ErrorMsg = err.Error()
+			slog.Error("push torrent to qbittorrent failed", "sub", sub.Title, "torrent", title, "err", err)
 			_ = s.db.UpsertTorrent(ctx, rec)
 			_ = s.db.AddActivityLog(ctx, "error", sub.Title, fmt.Sprintf("推送 qBittorrent 失败 (%s): %v", title, err))
 			continue
@@ -301,6 +322,7 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 		if err := s.db.UpsertTorrent(ctx, rec); err != nil {
 			return err
 		}
+		slog.Info("pushed torrent to qbittorrent", "sub", sub.Title, "torrent", title, "hash", qbHash)
 		_ = s.db.AddActivityLog(ctx, "push", sub.Title, title)
 		if s.notifier != nil {
 			_ = s.notifier.Send(ctx, notifier.Payload{
