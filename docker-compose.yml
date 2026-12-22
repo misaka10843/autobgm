@@ -1,0 +1,12 @@
+services:
+  autobgm:
+    build: .
+    container_name: autobgm
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+      - /path/to/media:/media
