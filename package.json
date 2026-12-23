@@ -1,7 +1,7 @@
 {
   "name": "autobgm",
   "private": true,
-  "packageManager": "pnpm@10.34.9",
+  "packageManager": "pnpm@12.30.1",
   "scripts": {
     "dev": "dekit up && dekit attach",
     "up": "dekit up",
@@ -13,6 +13,6 @@
     "test:web": "dekit start test/web"
   },
   "devDependencies": {
-    "@dekit/cli": "^0.12.0"
+    "@dekit/cli": "^0.12.1"
   }
 }

@@ -13,7 +13,7 @@
     "@floating-ui/dom": "^1.7.6",
     "@floating-ui/vue": "^1.1.11",
     "@lucide/vue": "^1.37.0",
-    "@moetopia/ui": "file:./vendor/moetopia-ui-0.1.10.tgz",
+    "@moetopia/ui": "^0.1.10",
     "@tanstack/vue-table": "^9.2.4",
     "@vueuse/core": "^12.8.2",
     "clsx": "^2.1.1",

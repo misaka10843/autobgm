@@ -1,0 +1,7 @@
+minimumReleaseAgeExclude:
+  - '@dekit/cli@0.12.1'
+  - '@dekit/dekit-darwin-arm64@0.12.1'
+  - '@dekit/dekit-darwin-x64@0.12.1'
+  - '@dekit/dekit-linux-arm64@0.12.1'
+  - '@dekit/dekit-linux-x64@0.12.1'
+  - '@dekit/dekit-win32-x64@0.12.1'

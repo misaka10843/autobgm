@@ -18,8 +18,8 @@ importers:
         specifier: ^1.37.0
         version: 1.95.0(vue@3.5.48(typescript@5.9.3))
       '@moetopia/ui':
-        specifier: file:./vendor/moetopia-ui-0.1.10.tgz
-        version: file:vendor/moetopia-ui-0.1.10.tgz(vue@3.5.48(typescript@5.9.3))
+        specifier: ^0.1.10
+        version: 0.1.10(vue@3.5.48(typescript@5.9.3))
       '@tanstack/vue-table':
         specifier: ^9.2.4
         version: 9.3.5(vue@3.5.48(typescript@5.9.3))
@@ -127,9 +127,8 @@ packages:
   '@material/material-color-utilities@0.3.0':
     resolution: {integrity: sha512-ztmtTd6xwnuh2/xu+Vb01btgV8SQWYCaK56CkRK8gEkWe5TuDyBcYJ0wgkMRn+2VcE9KUmhvkz+N9GHrqw/C0g==}
 
-  '@moetopia/ui@file:vendor/moetopia-ui-0.1.10.tgz':
-    resolution: {integrity: sha512-UQveIdAx7SN6yKxC3tLtLHmSOPdJ4RycOkBW76+QNWU2XhlCnKC5oX+G9KgUUWOoA6Kg+QhA789Q8L9Yv3vg9w==, tarball: file:vendor/moetopia-ui-0.1.10.tgz}
-    version: 0.1.10
+  '@moetopia/ui@0.1.10':
+    resolution: {integrity: sha512-hHE2cLxCjjFsn5Xv081Egvt2Z01QN+xP+EvRs4WSkvDxSmuYeZUK622cJBGruzJyh8YFA79uBnG85lXwArN8IQ==, tarball: https://registry.npmjs.org/@moetopia/ui/-/ui-0.1.10.tgz}
     peerDependencies:
       vue: ^3.5.44
 
@@ -974,7 +973,7 @@ snapshots:
 
   '@material/material-color-utilities@0.3.0': {}
 
-  '@moetopia/ui@file:vendor/moetopia-ui-0.1.10.tgz(vue@3.5.48(typescript@5.9.3))':
+  '@moetopia/ui@0.1.10(vue@3.5.48(typescript@5.9.3))':
     dependencies:
       '@internationalized/date': 3.12.4
       '@material/material-color-utilities': 0.3.0
