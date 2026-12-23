@@ -355,3 +355,95 @@ func TestLibraryListAndDeleteEndpoints(t *testing.T) {
 		t.Fatalf("expected 404 deleting missing file, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestNotificationsEndpoints(t *testing.T) {
+	srv, _, database := newTestServer(t)
+	ctx := context.Background()
+
+	if err := database.AddNotification(ctx, "warning", "stale", "源疑似停更：A", "超过 21 天未更新", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AddNotification(ctx, "error", "error", "同步失败：B", "timeout", 2); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/notifications", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Items       []model.Notification `json:"items"`
+		UnreadCount int                  `json:"unread_count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Items) != 2 || listResp.UnreadCount != 2 {
+		t.Fatalf("unexpected notifications response: %+v", listResp)
+	}
+
+	// Mark first item read
+	firstID := listResp.Items[0].ID
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/notifications/%d/read", firstID), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 marking read, got %d", rec.Code)
+	}
+
+	// Filter unread only
+	req = httptest.NewRequest(http.MethodGet, "/api/notifications?unread=1", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Items) != 1 || listResp.UnreadCount != 1 {
+		t.Fatalf("expected 1 unread item, got %+v", listResp)
+	}
+
+	// Clear read deletes only the read item
+	req = httptest.NewRequest(http.MethodDelete, "/api/notifications", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 clearing read, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/notifications", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Items) != 1 || listResp.UnreadCount != 1 {
+		t.Fatalf("expected 1 remaining unread item after clear read, got %+v", listResp)
+	}
+
+	// Mark all read
+	req = httptest.NewRequest(http.MethodPost, "/api/notifications/read-all", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 mark all read, got %d", rec.Code)
+	}
+
+	// Delete remaining item
+	remID := listResp.Items[0].ID
+	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/notifications/%d", remID), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting notification, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/notifications", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Items) != 0 || listResp.UnreadCount != 0 {
+		t.Fatalf("expected empty notifications, got %+v", listResp)
+	}
+}

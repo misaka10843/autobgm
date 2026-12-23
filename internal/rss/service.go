@@ -226,6 +226,7 @@ func (s *Service) SyncAll(ctx context.Context) error {
 		if err := s.syncSubscription(ctx, sub); err != nil {
 			slog.Error("rss sync failed", "sub_id", sub.ID, "title", sub.Title, "err", err)
 			_ = s.db.AddActivityLog(ctx, "error", sub.Title, fmt.Sprintf("RSS 同步失败: %v", err))
+			_ = s.db.AddNotification(ctx, "error", "error", fmt.Sprintf("RSS 同步失败：%s", sub.Title), err.Error(), sub.ID)
 			if s.notifier != nil {
 				_ = s.notifier.Send(ctx, notifier.Payload{
 					Event:     "error",
@@ -290,6 +291,63 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 			for _, ep := range scan.Episodes {
 				localEpSet[ep] = true
 			}
+		}
+	}
+
+	var latestPubAt time.Time
+	for _, item := range feed.Items {
+		var pub time.Time
+		if item.PublishedParsed != nil {
+			pub = *item.PublishedParsed
+		} else if item.UpdatedParsed != nil {
+			pub = *item.UpdatedParsed
+		}
+		if !pub.IsZero() && pub.After(latestPubAt) {
+			latestPubAt = pub
+		}
+	}
+	lastItemAt := sub.LastItemAt
+	feedStatusChanged := false
+	if !latestPubAt.IsZero() && (lastItemAt == nil || latestPubAt.After(*lastItemAt)) {
+		t := latestPubAt.UTC()
+		lastItemAt = &t
+		feedStatusChanged = true
+	}
+	staleNotifiedAt := sub.StaleNotifiedAt
+	if staleDays := cfg.Scheduler.StaleDays; staleDays > 0 && sub.Enabled {
+		refTime := sub.CreatedAt
+		if lastItemAt != nil {
+			refTime = *lastItemAt
+		}
+		if !refTime.IsZero() {
+			cutoff := time.Now().UTC().AddDate(0, 0, -staleDays)
+			if refTime.Before(cutoff) {
+				if staleNotifiedAt == nil {
+					days := int(time.Since(refTime).Hours() / 24)
+					msg := fmt.Sprintf("订阅源已超过 %d 天未更新（最近更新: %s），可能已完结或停更", days, refTime.Local().Format("2006-01-02"))
+					_ = s.db.AddNotification(ctx, "warning", "stale", fmt.Sprintf("源疑似停更：%s", sub.Title), msg, sub.ID)
+					_ = s.db.AddActivityLog(ctx, "stale", sub.Title, msg)
+					if s.notifier != nil {
+						_ = s.notifier.Send(ctx, notifier.Payload{
+							Event:     "stale",
+							Title:     sub.Title,
+							Message:   msg,
+							BangumiID: sub.BangumiID,
+						})
+					}
+					now := time.Now().UTC()
+					staleNotifiedAt = &now
+					feedStatusChanged = true
+				}
+			} else if staleNotifiedAt != nil {
+				staleNotifiedAt = nil
+				feedStatusChanged = true
+			}
+		}
+	}
+	if feedStatusChanged {
+		if err := s.db.UpdateSubscriptionFeedStatus(ctx, sub.ID, lastItemAt, staleNotifiedAt); err != nil {
+			slog.Warn("update subscription feed status failed", "sub_id", sub.ID, "err", err)
 		}
 	}
 
@@ -410,6 +468,7 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 			slog.Error("push torrent to qbittorrent failed", "sub", sub.Title, "torrent", title, "err", err)
 			_ = s.db.UpsertTorrent(ctx, rec)
 			_ = s.db.AddActivityLog(ctx, "error", sub.Title, fmt.Sprintf("推送 qBittorrent 失败 (%s): %v", title, err))
+			_ = s.db.AddNotification(ctx, "error", "error", fmt.Sprintf("推送 qBittorrent 失败：%s", sub.Title), fmt.Sprintf("%s: %v", title, err), sub.ID)
 			continue
 		}
 

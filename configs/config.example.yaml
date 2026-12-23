@@ -35,6 +35,7 @@ bangumi:
 scheduler:
   rss_cron: "*/15 * * * *"
   rename_cron: "*/1 * * * *"
+  stale_days: 21
 
 notifier:
   enabled: false
@@ -46,4 +47,5 @@ notifier:
   events:
     - "download"
     - "rename"
+    - "stale"
     - "error"

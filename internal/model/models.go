@@ -37,10 +37,12 @@ type Subscription struct {
 	SkipExisting  bool        `json:"skip_existing"`
 	AirWeekday    int         `json:"air_weekday"`
 	EpisodeType   EpisodeType `json:"episode_type"`
-	PosterURL     string      `json:"poster_url"`
-	Enabled       bool        `json:"enabled"`
-	CreatedAt     time.Time   `json:"created_at"`
-	UpdatedAt     time.Time   `json:"updated_at"`
+	PosterURL       string      `json:"poster_url"`
+	Enabled         bool        `json:"enabled"`
+	LastItemAt      *time.Time  `json:"last_item_at"`
+	StaleNotifiedAt *time.Time  `json:"stale_notified_at"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
 }
 
 type TorrentRecord struct {
@@ -64,4 +66,15 @@ type ActivityLog struct {
 	AnimeTitle string    `json:"anime_title"`
 	Detail     string    `json:"detail"`
 	CreatedAt  time.Time `json:"created_at"`
+}
+
+type Notification struct {
+	ID             int64     `json:"id"`
+	Level          string    `json:"level"`
+	Category       string    `json:"category"`
+	Title          string    `json:"title"`
+	Message        string    `json:"message"`
+	SubscriptionID int64     `json:"subscription_id"`
+	Read           bool      `json:"read"`
+	CreatedAt      time.Time `json:"created_at"`
 }

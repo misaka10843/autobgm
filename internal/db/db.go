@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 	episode_type TEXT NOT NULL DEFAULT 'episode',
 	poster_url TEXT NOT NULL DEFAULT '',
 	enabled INTEGER NOT NULL DEFAULT 1,
+	last_item_at DATETIME,
+	stale_notified_at DATETIME,
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -63,6 +65,19 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_activity_logs_created ON activity_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS notifications (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	level TEXT NOT NULL DEFAULT 'info',
+	category TEXT NOT NULL DEFAULT 'system',
+	title TEXT NOT NULL,
+	message TEXT NOT NULL DEFAULT '',
+	subscription_id INTEGER NOT NULL DEFAULT 0,
+	read INTEGER NOT NULL DEFAULT 0,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_read_created ON notifications(read, created_at DESC);
 `
 
 type DB struct {
@@ -101,6 +116,8 @@ func migrateColumns(ctx context.Context, conn *sql.DB) error {
 			{"start_episode", `ALTER TABLE subscriptions ADD COLUMN start_episode INTEGER NOT NULL DEFAULT 0`},
 			{"skip_existing", `ALTER TABLE subscriptions ADD COLUMN skip_existing INTEGER NOT NULL DEFAULT 1`},
 			{"air_weekday", `ALTER TABLE subscriptions ADD COLUMN air_weekday INTEGER NOT NULL DEFAULT -1`},
+			{"last_item_at", `ALTER TABLE subscriptions ADD COLUMN last_item_at DATETIME`},
+			{"stale_notified_at", `ALTER TABLE subscriptions ADD COLUMN stale_notified_at DATETIME`},
 		},
 		"torrents": {
 			{"episode_key", `ALTER TABLE torrents ADD COLUMN episode_key TEXT NOT NULL DEFAULT ''`},

@@ -64,6 +64,7 @@ type BangumiConfig struct {
 type SchedulerConfig struct {
 	RSSCron    string `yaml:"rss_cron" json:"rss_cron"`
 	RenameCron string `yaml:"rename_cron" json:"rename_cron"`
+	StaleDays  int    `yaml:"stale_days" json:"stale_days"`
 }
 
 type NotifierConfig struct {
@@ -109,12 +110,13 @@ func Default() Config {
 		Scheduler: SchedulerConfig{
 			RSSCron:    "*/15 * * * *",
 			RenameCron: "*/1 * * * *",
+			StaleDays:  21,
 		},
 		Notifier: NotifierConfig{
 			Method:       "POST",
 			Headers:      map[string]string{"Content-Type": "application/json"},
 			BodyTemplate: `{"event":"{{.Event}}","title":"{{.Title}}","message":"{{.Message}}"}`,
-			Events:       []string{"download", "rename", "error"},
+			Events:       []string{"download", "rename", "stale", "error"},
 		},
 	}
 }

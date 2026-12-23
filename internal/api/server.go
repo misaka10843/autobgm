@@ -77,6 +77,12 @@ func NewServer(
 	mux.HandleFunc("GET /api/torrents", s.handleListTorrents)
 	mux.HandleFunc("GET /api/logs", s.handleListLogs)
 
+	mux.HandleFunc("GET /api/notifications", s.handleListNotifications)
+	mux.HandleFunc("POST /api/notifications/{id}/read", s.handleMarkNotificationRead)
+	mux.HandleFunc("POST /api/notifications/read-all", s.handleMarkAllNotificationsRead)
+	mux.HandleFunc("DELETE /api/notifications/{id}", s.handleDeleteNotification)
+	mux.HandleFunc("DELETE /api/notifications", s.handleClearNotifications)
+
 	mux.HandleFunc("GET /api/tasks/status", s.handleTasksStatus)
 	mux.HandleFunc("POST /api/tasks/rss/run", s.handleRunRSS)
 	mux.HandleFunc("POST /api/tasks/rename/run", s.handleRunRename)

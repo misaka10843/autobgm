@@ -93,7 +93,7 @@ func (d *DB) GetSubscription(ctx context.Context, id int64) (*model.Subscription
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
 			start_episode, skip_existing, air_weekday,
-			episode_type, poster_url, enabled, created_at, updated_at
+			episode_type, poster_url, enabled, last_item_at, stale_notified_at, created_at, updated_at
 		FROM subscriptions WHERE id=?`, id)
 	sub, err := scanSubscription(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -107,7 +107,7 @@ func (d *DB) ListSubscriptions(ctx context.Context, enabledOnly bool) ([]model.S
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
 			start_episode, skip_existing, air_weekday,
-			episode_type, poster_url, enabled, created_at, updated_at
+			episode_type, poster_url, enabled, last_item_at, stale_notified_at, created_at, updated_at
 		FROM subscriptions`
 	if enabledOnly {
 		query += ` WHERE enabled=1`
@@ -308,21 +308,153 @@ type scanner interface {
 	Scan(dest ...any) error
 }
 
+func (d *DB) UpdateSubscriptionFeedStatus(ctx context.Context, id int64, lastItemAt, staleNotifiedAt *time.Time) error {
+	var lastVal, staleVal any
+	if lastItemAt != nil {
+		lastVal = lastItemAt.UTC()
+	}
+	if staleNotifiedAt != nil {
+		staleVal = staleNotifiedAt.UTC()
+	}
+	_, err := d.sql.ExecContext(ctx, `
+		UPDATE subscriptions SET last_item_at=?, stale_notified_at=? WHERE id=?`,
+		lastVal, staleVal, id,
+	)
+	if err != nil {
+		return fmt.Errorf("update subscription %d feed status: %w", id, err)
+	}
+	return nil
+}
+
+func (d *DB) AddNotification(ctx context.Context, level, category, title, message string, subscriptionID int64) error {
+	if level == "" {
+		level = "info"
+	}
+	if category == "" {
+		category = "system"
+	}
+	_, err := d.sql.ExecContext(ctx, `
+		INSERT INTO notifications (level, category, title, message, subscription_id, read, created_at)
+		VALUES (?, ?, ?, ?, ?, 0, ?)`,
+		level, category, title, message, subscriptionID, time.Now().UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("insert notification: %w", err)
+	}
+	_, _ = d.sql.ExecContext(ctx, `
+		DELETE FROM notifications WHERE id NOT IN (
+			SELECT id FROM notifications ORDER BY id DESC LIMIT 200
+		)`)
+	return nil
+}
+
+func (d *DB) ListNotifications(ctx context.Context, unreadOnly bool, limit int) ([]model.Notification, int, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	var unreadCount int
+	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM notifications WHERE read=0`).Scan(&unreadCount); err != nil {
+		return nil, 0, fmt.Errorf("count unread notifications: %w", err)
+	}
+	query := `
+		SELECT id, level, category, title, message, subscription_id, read, created_at
+		FROM notifications`
+	if unreadOnly {
+		query += ` WHERE read=0`
+	}
+	query += ` ORDER BY id DESC LIMIT ?`
+	rows, err := d.sql.QueryContext(ctx, query, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list notifications: %w", err)
+	}
+	defer rows.Close()
+
+	list := make([]model.Notification, 0)
+	for rows.Next() {
+		var n model.Notification
+		var readInt int
+		if err := rows.Scan(&n.ID, &n.Level, &n.Category, &n.Title, &n.Message, &n.SubscriptionID, &readInt, &n.CreatedAt); err != nil {
+			return nil, 0, fmt.Errorf("scan notification: %w", err)
+		}
+		n.Read = readInt != 0
+		list = append(list, n)
+	}
+	return list, unreadCount, rows.Err()
+}
+
+func (d *DB) MarkNotificationRead(ctx context.Context, id int64) error {
+	res, err := d.sql.ExecContext(ctx, `UPDATE notifications SET read=1 WHERE id=?`, id)
+	if err != nil {
+		return fmt.Errorf("mark notification %d read: %w", id, err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (d *DB) MarkAllNotificationsRead(ctx context.Context) error {
+	_, err := d.sql.ExecContext(ctx, `UPDATE notifications SET read=1 WHERE read=0`)
+	if err != nil {
+		return fmt.Errorf("mark all notifications read: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) DeleteNotification(ctx context.Context, id int64) error {
+	res, err := d.sql.ExecContext(ctx, `DELETE FROM notifications WHERE id=?`, id)
+	if err != nil {
+		return fmt.Errorf("delete notification %d: %w", id, err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (d *DB) ClearNotifications(ctx context.Context, clearAll bool) error {
+	query := `DELETE FROM notifications WHERE read=1`
+	if clearAll {
+		query = `DELETE FROM notifications`
+	}
+	if _, err := d.sql.ExecContext(ctx, query); err != nil {
+		return fmt.Errorf("clear notifications: %w", err)
+	}
+	return nil
+}
+
 func scanSubscription(s scanner) (*model.Subscription, error) {
 	var sub model.Subscription
 	var epType string
 	var skipExisting, enabled int
+	var lastItemAt, staleNotifiedAt sql.NullTime
 	if err := s.Scan(
 		&sub.ID, &sub.Title, &sub.Year, &sub.Season, &sub.BangumiID, &sub.MikanID, &sub.RSSURL, &sub.Subgroup,
 		&sub.FilterRegex, &sub.ExcludeRegex, &sub.RenameRegex, &sub.EpisodeOffset, &sub.SeasonOffset,
 		&sub.StartEpisode, &skipExisting, &sub.AirWeekday,
-		&epType, &sub.PosterURL, &enabled, &sub.CreatedAt, &sub.UpdatedAt,
+		&epType, &sub.PosterURL, &enabled, &lastItemAt, &staleNotifiedAt, &sub.CreatedAt, &sub.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
 	sub.SkipExisting = skipExisting != 0
 	sub.EpisodeType = model.EpisodeType(epType)
 	sub.Enabled = enabled != 0
+	if lastItemAt.Valid {
+		t := lastItemAt.Time.UTC()
+		sub.LastItemAt = &t
+	}
+	if staleNotifiedAt.Valid {
+		t := staleNotifiedAt.Time.UTC()
+		sub.StaleNotifiedAt = &t
+	}
 	return &sub, nil
 }
 

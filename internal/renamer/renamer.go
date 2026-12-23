@@ -73,6 +73,7 @@ func (s *Service) ProcessCompleted(ctx context.Context) error {
 				msg := fmt.Sprintf("qBittorrent 下载异常 (%s)", t.State)
 				_ = s.db.UpdateTorrentStatusByHash(ctx, t.Hash, model.TorrentStatusFailed, msg)
 				_ = s.db.AddActivityLog(ctx, "error", t.Name, msg)
+				_ = s.db.AddNotification(ctx, "error", "error", fmt.Sprintf("qBittorrent 下载异常：%s", t.Name), msg, rec.SubscriptionID)
 				if s.notifier != nil {
 					_ = s.notifier.Send(ctx, notifier.Payload{
 						Event:   "error",
@@ -96,6 +97,7 @@ func (s *Service) ProcessCompleted(ctx context.Context) error {
 			slog.Error("process torrent failed", "hash", t.Hash, "name", t.Name, "err", err)
 			_ = s.db.UpdateTorrentStatusByHash(ctx, t.Hash, model.TorrentStatusFailed, err.Error())
 			_ = s.db.AddActivityLog(ctx, "error", t.Name, fmt.Sprintf("重命名失败: %v", err))
+			_ = s.db.AddNotification(ctx, "error", "error", fmt.Sprintf("完成整理失败：%s", t.Name), err.Error(), 0)
 			if s.notifier != nil {
 				_ = s.notifier.Send(ctx, notifier.Payload{
 					Event:   "error",

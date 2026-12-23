@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/misaka10843/autobgm/internal/bangumi"
 	"github.com/misaka10843/autobgm/internal/config"
@@ -513,5 +514,93 @@ func TestSyncAllDirectSavePathAndTempDownloadPath(t *testing.T) {
 	}
 	if len(qbTemp.added) != 1 || qbTemp.added[0].SavePath != "/data/downloads/autobgm" {
 		t.Fatalf("expected SavePath /data/downloads/autobgm, got %+v", qbTemp.added)
+	}
+}
+
+func TestSyncAllDetectsStaleSourceOnceAndResetsOnUpdate(t *testing.T) {
+	oldPub := time.Now().UTC().AddDate(0, 0, -25).Format(time.RFC1123Z)
+	freshPub := time.Now().UTC().Add(-1 * time.Hour).Format(time.RFC1123Z)
+	pubDate := oldPub
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Mikan</title>
+	<item>
+		<guid>stale-item-1</guid>
+		<title>[ANi] OldAnime - 12 [1080P]</title>
+		<pubDate>%s</pubDate>
+		<enclosure url="magnet:?xt=urn:btih:cccccccccccccccccccccccccccccccccccccccc" type="application/x-bittorrent" length="0"/>
+	</item>
+</channel></rss>`, pubDate)
+	}))
+	defer srv.Close()
+
+	store := newTestStore(t, []string{srv.URL})
+	cfg := store.Get()
+	cfg.Scheduler.StaleDays = 21
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	database, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	sub := &model.Subscription{
+		Title:      "OldAnime",
+		Year:       "2026",
+		Season:     1,
+		RSSURL:     srv.URL + "/rss.xml",
+		AirWeekday: -1,
+		Enabled:    true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+
+	qb := &mockTorrentClient{}
+	bgm := bangumi.NewClient(func() config.BangumiConfig { return config.BangumiConfig{} }, func() config.MikanConfig { return config.MikanConfig{} })
+	svc := NewService(store, database, qb, bgm, nil)
+
+	// First sync: stale notification created
+	if err := svc.SyncAll(ctx); err != nil {
+		t.Fatalf("first SyncAll error: %v", err)
+	}
+	notes, unread, err := database.ListNotifications(ctx, false, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || unread != 1 || notes[0].Category != "stale" || notes[0].SubscriptionID != sub.ID {
+		t.Fatalf("expected 1 stale notification, got len=%d unread=%d notes=%+v", len(notes), unread, notes)
+	}
+	gotSub, err := database.GetSubscription(ctx, sub.ID)
+	if err != nil || gotSub.StaleNotifiedAt == nil || gotSub.LastItemAt == nil {
+		t.Fatalf("expected LastItemAt and StaleNotifiedAt set, got %+v err=%v", gotSub, err)
+	}
+
+	// Second sync: no duplicate notification
+	if err := svc.SyncAll(ctx); err != nil {
+		t.Fatalf("second SyncAll error: %v", err)
+	}
+	notes, _, err = database.ListNotifications(ctx, false, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 {
+		t.Fatalf("expected no duplicate stale notification, got %d", len(notes))
+	}
+
+	// Third sync with fresh item: resets stale_notified_at
+	pubDate = freshPub
+	if err := svc.SyncAll(ctx); err != nil {
+		t.Fatalf("third SyncAll error: %v", err)
+	}
+	gotSub, err = database.GetSubscription(ctx, sub.ID)
+	if err != nil || gotSub.StaleNotifiedAt != nil {
+		t.Fatalf("expected StaleNotifiedAt cleared on fresh item, got %+v err=%v", gotSub, err)
 	}
 }
