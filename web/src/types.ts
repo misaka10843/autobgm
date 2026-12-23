@@ -30,11 +30,16 @@ export interface Subscription {
   episode_type: EpisodeType
   poster_url: string
   enabled: boolean
+  last_item_at?: string | null
+  stale_notified_at?: string | null
   created_at?: string
   updated_at?: string
 }
 
-export type SubscriptionPayload = Omit<Subscription, 'id' | 'created_at' | 'updated_at'> & {
+export type SubscriptionPayload = Omit<
+  Subscription,
+  'id' | 'last_item_at' | 'stale_notified_at' | 'created_at' | 'updated_at'
+> & {
   id?: number
 }
 
@@ -253,6 +258,23 @@ export interface BangumiConfig {
 export interface SchedulerConfig {
   rss_cron: string
   rename_cron: string
+  stale_days: number
+}
+
+export interface NotificationItem {
+  id: number
+  level: string
+  category: string
+  title: string
+  message: string
+  subscription_id: number
+  read: boolean
+  created_at: string
+}
+
+export interface NotificationsResponse {
+  items: NotificationItem[]
+  unread_count: number
 }
 
 export interface NotifierConfig {

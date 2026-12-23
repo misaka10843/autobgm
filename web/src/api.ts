@@ -13,6 +13,7 @@ import type {
   LibraryRenameItem,
   LocalEpisodeScan,
   MikanSearchItem,
+  NotificationsResponse,
   NotifierConfig,
   RSSPreviewItem,
   Subscription,
@@ -113,6 +114,19 @@ export const api = {
 
   listTorrents: () => request<TorrentRecord[]>('/api/torrents'),
   listLogs: () => request<ActivityLog[]>('/api/logs'),
+
+  listNotifications: (unreadOnly?: boolean) =>
+    request<NotificationsResponse>(unreadOnly ? '/api/notifications?unread=1' : '/api/notifications'),
+  markNotificationRead: (id: number) =>
+    request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST' }),
+  markAllNotificationsRead: () =>
+    request<{ ok: boolean }>('/api/notifications/read-all', { method: 'POST' }),
+  deleteNotification: (id: number) =>
+    request<{ ok: boolean }>(`/api/notifications/${id}`, { method: 'DELETE' }),
+  clearNotifications: (all?: boolean) =>
+    request<{ ok: boolean }>(all ? '/api/notifications?all=1' : '/api/notifications', {
+      method: 'DELETE',
+    }),
 
   getTasksStatus: () => request<TasksStatusResponse>('/api/tasks/status'),
   runRssTask: () => request<{ ok: boolean }>('/api/tasks/rss/run', { method: 'POST' }),

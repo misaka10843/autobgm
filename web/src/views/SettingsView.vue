@@ -5,6 +5,7 @@ import {
   MoeCard,
   MoeCheckboxGroup,
   MoeInput,
+  MoeNumberInput,
   MoePageHeading,
   MoePasswordInput,
   MoeSelect,
@@ -58,6 +59,7 @@ const config = ref<Config>({
   scheduler: {
     rss_cron: '*/15 * * * *',
     rename_cron: '*/1 * * * *',
+    stale_days: 21,
   },
   notifier: {
     enabled: false,
@@ -150,6 +152,7 @@ const methodOptions: MoeOption[] = [
 const eventOptions: MoeOption[] = [
   { value: 'download', label: '新种子推送 (download)' },
   { value: 'rename', label: '整理重命名完成 (rename)' },
+  { value: 'stale', label: '源疑似停更 (stale)' },
   { value: 'error', label: '任务异常 (error)' },
 ]
 
@@ -571,6 +574,15 @@ onUnmounted(() => {
             <p v-else-if="preview?.rename_next_runs?.length" class="text-xs text-muted">
               下次运行：<span class="autobgm-mono">{{ preview.rename_next_runs.join(' · ') }}</span>
             </p>
+          </div>
+          <div class="md:col-span-2 max-w-xs">
+            <MoeNumberInput
+              v-model="config.scheduler.stale_days"
+              :min="0"
+              :max="365"
+              label="源停更提醒阈值（天）"
+              description="订阅源超过该天数无新条目时发送站内通知与 Webhook，填 0 关闭，默认 21 天"
+            />
           </div>
         </div>
       </MoeCard>

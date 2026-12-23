@@ -38,7 +38,7 @@ import type {
   Subscription,
   SubscriptionPayload,
 } from '../types'
-import { errorMessage } from '../utils/format'
+import { errorMessage, formatTime } from '../utils/format'
 
 const props = defineProps<{
   initialMikanQuery?: string
@@ -762,7 +762,19 @@ onMounted(() => {
                 <MoeBadge v-if="sub.episode_offset" color="default">
                   集偏移 {{ sub.episode_offset > 0 ? `+${sub.episode_offset}` : sub.episode_offset }}
                 </MoeBadge>
+                <MoeBadge
+                  v-if="sub.enabled && sub.stale_notified_at"
+                  color="warning"
+                  variant="flat"
+                  :title="sub.last_item_at ? `最近更新: ${formatTime(sub.last_item_at)}` : '长时间未收到新条目'"
+                >
+                  疑似停更/完结
+                </MoeBadge>
               </div>
+
+              <p v-if="sub.last_item_at" class="text-[11px] text-muted">
+                最近更新：{{ formatTime(sub.last_item_at) }}
+              </p>
 
               <p class="truncate text-xs text-muted autobgm-mono" :title="sub.rss_url">
                 {{ sub.rss_url }}

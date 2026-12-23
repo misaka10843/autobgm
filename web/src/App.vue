@@ -13,6 +13,7 @@ import {
 } from '@moetopia/ui'
 import { useToast } from './composables/useToast'
 import DashboardView from './views/DashboardView.vue'
+import NotificationCenter from './components/NotificationCenter.vue'
 import SubscriptionsView from './views/SubscriptionsView.vue'
 import CalendarView from './views/CalendarView.vue'
 import HistoryLogsView from './views/HistoryLogsView.vue'
@@ -86,6 +87,11 @@ function handleOpenAnibtFromCalendar(bgmId: number) {
   window.location.hash = '#/subscriptions'
 }
 
+function goToSubscriptions() {
+  activeView.value = 'subscriptions'
+  window.location.hash = '#/subscriptions'
+}
+
 function handleNavigate(event: MouseEvent, item: MoeNavEntry) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
     return
@@ -148,6 +154,7 @@ onUnmounted(() => {
             @navigate="handleNavigate"
           >
             <template #actions>
+              <NotificationCenter @navigate-subscriptions="goToSubscriptions" />
               <MoeThemePicker
                 :model-value="themeMode"
                 label="切换外观主题"
