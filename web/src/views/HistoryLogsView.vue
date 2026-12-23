@@ -92,10 +92,7 @@ onMounted(loadData)
 
 <template>
   <div class="grid gap-6">
-    <MoePageHeading
-      title="下载与日志"
-      description="追踪 RSS 推送到 qBittorrent 的种子状态以及系统自动化活动日志。"
-    >
+    <MoePageHeading title="下载与日志">
       <template #actions>
         <MoeButton variant="bordered" color="default" :loading="loading" @click="loadData">
           <RefreshCw class="size-4" />

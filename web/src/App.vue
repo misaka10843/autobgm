@@ -119,7 +119,6 @@ onUnmounted(() => {
             v-model:collapsed="sidebarCollapsed"
             label="主导航"
             title="AutoBGM"
-            footer-text="Jellyfin · Bangumi · qB"
             :groups="sidebarGroups"
             :active="activeView"
             collapsible
@@ -132,10 +131,7 @@ onUnmounted(() => {
                 >
                   AB
                 </span>
-                <div class="min-w-0">
-                  <p class="truncate text-sm font-bold leading-tight">AutoBGM</p>
-                  <p class="truncate text-[11px] text-muted">自动化追番下载</p>
-                </div>
+                <span class="truncate text-sm font-bold leading-tight">AutoBGM</span>
               </div>
             </template>
           </MoeSidebar>
@@ -145,7 +141,6 @@ onUnmounted(() => {
           <MoeNavbar
             label="主导航"
             brand="AutoBGM"
-            subtitle="自动化追番管理"
             brand-href="#/dashboard"
             :items="[]"
             :mobile-items="navItems"

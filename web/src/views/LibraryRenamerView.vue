@@ -124,10 +124,7 @@ onMounted(async () => {
 
 <template>
   <div class="grid gap-6">
-    <MoePageHeading
-      title="本地库整理"
-      description="扫描本地番剧目录，使用内置规则或自定义正则批量预览并重命名为 Jellyfin 规范格式。"
-    />
+    <MoePageHeading title="本地库整理" />
 
     <MoeCard title="扫描参数" layout="form">
       <form class="grid gap-4" @submit.prevent="runDryRun">
@@ -170,7 +167,7 @@ onMounted(async () => {
       共有 {{ conflictCount }} 个条目存在目标文件冲突，执行重命名时将自动跳过冲突项，请调整自定义正则或手动排查。
     </MoeAlert>
 
-    <MoeCard title="重命名预览" description="核对原文件名与目标文件名后再执行实际操作" padding="none">
+    <MoeCard title="重命名预览" padding="none">
       <div v-if="!hasPreviewed && !previewing" class="p-6">
         <MoeEmptyState
           title="尚未生成预览"

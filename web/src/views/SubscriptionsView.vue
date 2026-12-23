@@ -24,6 +24,7 @@ import {
   Sparkles,
 } from '@lucide/vue'
 import { api } from '../api'
+import SiteButton from '../components/SiteButton.vue'
 import { useToast } from '../composables/useToast'
 import type {
   AniBTAnimeGroups,
@@ -693,23 +694,14 @@ onMounted(() => {
 
 <template>
   <div class="grid gap-6">
-    <MoePageHeading
-      title="追番订阅"
-      description="管理 Mikan 与自定义 RSS 追番订阅，自动匹配 Bangumi ID 并推送至 qBittorrent。"
-    >
+    <MoePageHeading title="追番订阅">
       <template #actions>
         <MoeButton variant="bordered" color="default" :loading="loading" @click="loadSubscriptions">
           <RefreshCw class="size-4" />
           刷新
         </MoeButton>
-        <MoeButton variant="flat" color="primary" @click="openAnibtDialog">
-          <Sparkles class="size-4" />
-          从 AniBT 添加
-        </MoeButton>
-        <MoeButton variant="flat" color="secondary" @click="mikanDialogOpen = true">
-          <Search class="size-4" />
-          搜索添加 (Mikan)
-        </MoeButton>
+        <SiteButton site="anibt" label="AniBT" @click="openAnibtDialog" />
+        <SiteButton site="mikan" label="Mikan" @click="mikanDialogOpen = true" />
         <MoeButton color="primary" @click="openCreateDialog">
           <Plus class="size-4" />
           手动添加
@@ -718,18 +710,9 @@ onMounted(() => {
     </MoePageHeading>
 
     <MoeCard v-if="!loading && subscriptions.length === 0">
-      <MoeEmptyState
-        title="还没有任何追番订阅"
-        description="点击「搜索添加 (Mikan)」快速搜索当季新番，或手动填写 RSS 订阅地址。"
-      >
-        <MoeButton color="primary" @click="openAnibtDialog">
-          <Sparkles class="size-4" />
-          从 AniBT 添加
-        </MoeButton>
-        <MoeButton variant="flat" color="secondary" @click="mikanDialogOpen = true">
-          <Search class="size-4" />
-          从 Mikan 搜索添加
-        </MoeButton>
+      <MoeEmptyState title="暂无订阅">
+        <SiteButton site="anibt" label="AniBT" @click="openAnibtDialog" />
+        <SiteButton site="mikan" label="Mikan" @click="mikanDialogOpen = true" />
         <MoeButton variant="bordered" color="default" @click="openCreateDialog">
           <Plus class="size-4" />
           手动添加
@@ -819,8 +802,7 @@ onMounted(() => {
     <!-- AniBT Search & Subgroup Dialog -->
     <MoeDialog
       v-model:open="anibtDialogOpen"
-      title="从 AniBT 添加订阅"
-      description="通过 AniBT Open API 搜索番剧、查看字幕组已发布集数并自动识别系列集数偏移。"
+      title="AniBT 搜索"
       close-label="关闭"
       :show-close-action="false"
       size="lg"
@@ -951,8 +933,7 @@ onMounted(() => {
     <!-- Mikan Search Dialog -->
     <MoeDialog
       v-model:open="mikanDialogOpen"
-      title="从 Mikan 搜索番剧"
-      description="输入番剧关键词搜索 Mikan 字幕组订阅源，点击「订阅」后将进入编辑确认框自动拉取年份与预览过滤。"
+      title="Mikan 搜索"
       close-label="关闭"
       :show-close-action="false"
       size="lg"
@@ -1019,7 +1000,6 @@ onMounted(() => {
     <MoeDialog
       v-model:open="editDialogOpen"
       :title="editingId !== null ? '编辑订阅' : '确认添加订阅'"
-      description="配置 RSS 源、自动获取年份/星期、实时预览正则过滤效果以及扫描本地已有集数。"
       close-label="取消"
       :show-close-action="false"
       size="lg"

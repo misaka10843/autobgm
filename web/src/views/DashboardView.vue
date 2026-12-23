@@ -41,8 +41,8 @@ const stats = computed<{ id: string; label: string; value: string; description: 
       label: 'qBittorrent 状态',
       value: health.value?.qbittorrent.connected ? '已连接' : '未连接',
       description: health.value?.qbittorrent.connected
-        ? '下载器通讯正常'
-        : health.value?.qbittorrent.error || '请检查系统设置中的连接配置',
+        ? '正常'
+        : health.value?.qbittorrent.error || '请检查连接配置',
       icon: 'activity',
     },
     {
@@ -149,10 +149,7 @@ onMounted(loadAll)
 
 <template>
   <div class="grid gap-6">
-    <MoePageHeading
-      title="概览"
-      description="查看 qBittorrent 连接状态、订阅与种子统计，以及定时任务执行情况。"
-    >
+    <MoePageHeading title="概览">
       <template #actions>
         <MoeButton variant="bordered" color="default" :loading="loading" @click="loadAll">
           <RefreshCw class="size-4" />
@@ -181,7 +178,7 @@ onMounted(loadAll)
     <MoeStatGrid :items="stats" />
 
     <div class="grid gap-4 lg:grid-cols-2">
-      <MoeCard title="RSS 订阅同步" description="定时抓取 Mikan / RSS 源并推送新番种子到 qBittorrent">
+      <MoeCard title="RSS 订阅同步">
         <div class="grid gap-3 text-sm">
           <div class="flex items-center justify-between gap-2">
             <span class="text-muted">运行状态</span>
@@ -207,7 +204,7 @@ onMounted(loadAll)
         </template>
       </MoeCard>
 
-      <MoeCard title="自动重命名与 NFO" description="扫描已完成下载，按 Jellyfin 规范整理并写入 tvshow.nfo">
+      <MoeCard title="自动重命名与 NFO">
         <div class="grid gap-3 text-sm">
           <div class="flex items-center justify-between gap-2">
             <span class="text-muted">运行状态</span>
@@ -234,7 +231,7 @@ onMounted(loadAll)
       </MoeCard>
     </div>
 
-    <MoeCard title="近期活动日志" description="最近 10 条自动化处理记录" padding="none">
+    <MoeCard title="近期活动日志" padding="none">
       <div v-if="!loading && recentLogs.length === 0" class="p-6">
         <MoeEmptyState title="暂无活动日志" description="触发 RSS 同步或重命名任务后，这里会显示执行记录。" />
       </div>

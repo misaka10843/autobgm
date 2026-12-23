@@ -232,10 +232,7 @@ onMounted(loadConfig)
 
 <template>
   <div class="grid gap-6">
-    <MoePageHeading
-      title="系统设置"
-      description="配置 qBittorrent、重命名规则、Mikan 与 Bangumi 数据源、定时任务及 Webhook 通知。"
-    >
+    <MoePageHeading title="系统设置">
       <template #actions>
         <MoeButton variant="bordered" color="default" :loading="loading" @click="loadConfig">
           <RefreshCw class="size-4" />
@@ -250,7 +247,7 @@ onMounted(loadConfig)
 
     <div class="grid gap-6">
       <!-- qBittorrent -->
-      <MoeCard title="qBittorrent 下载器" description="配置 WebUI 地址、凭据及容器/宿主机路径映射" layout="form">
+      <MoeCard title="qBittorrent 下载器" layout="form">
         <div class="grid gap-4">
           <div class="grid gap-4 md:grid-cols-2">
             <MoeInput
@@ -310,7 +307,7 @@ onMounted(loadConfig)
       </MoeCard>
 
       <!-- Rename -->
-      <MoeCard title="重命名设置" description="遵循 Jellyfin 命名规范并保留 qBittorrent 做种" layout="form">
+      <MoeCard title="重命名设置" layout="form">
         <div class="grid gap-4">
           <MoeInput
             v-model="config.rename.template"
@@ -327,7 +324,7 @@ onMounted(loadConfig)
       </MoeCard>
 
       <!-- Mikan & Bangumi -->
-      <MoeCard title="Mikan 与 Bangumi" description="配置 Mikan 镜像域名、代理及 Bangumi.tv API" layout="form">
+      <MoeCard title="Mikan 与 Bangumi" layout="form">
         <div class="grid gap-4">
           <div class="grid gap-4 md:grid-cols-2">
             <MoeTextarea
@@ -360,7 +357,7 @@ onMounted(loadConfig)
       </MoeCard>
 
       <!-- AniBT Open API -->
-      <MoeCard title="AniBT Open API" description="配置 AniBT 开放 API 地址与可选代理" layout="form">
+      <MoeCard title="AniBT Open API" layout="form">
         <div class="grid gap-4 md:grid-cols-2">
           <MoeInput
             v-model="config.anibt.base_url"
@@ -377,7 +374,7 @@ onMounted(loadConfig)
       </MoeCard>
 
       <!-- Scheduler -->
-      <MoeCard title="定时任务 (Cron)" description="使用标准 5 位 Cron 表达式控制后台轮询频率" layout="form">
+      <MoeCard title="定时任务 (Cron)" layout="form">
         <div class="grid gap-4 md:grid-cols-2">
           <MoeInput
             v-model="config.scheduler.rss_cron"
@@ -395,7 +392,7 @@ onMounted(loadConfig)
       </MoeCard>
 
       <!-- Webhook Notifier -->
-      <MoeCard title="Webhook 通知" description="在下载、重命名完成或发生错误时发送 HTTP 通知" layout="form">
+      <MoeCard title="Webhook 通知" layout="form">
         <div class="grid gap-4">
           <MoeSwitch
             v-model="config.notifier.enabled"
@@ -439,14 +436,10 @@ onMounted(loadConfig)
             />
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div class="flex flex-wrap items-center gap-3 pt-1">
             <MoeButton variant="flat" color="secondary" :loading="testingWebhook" @click="testWebhook">
               <Send class="size-4" />
               发送测试通知
-            </MoeButton>
-            <MoeButton color="primary" :loading="saving" @click="saveConfig">
-              <Save class="size-4" />
-              保存全部设置
             </MoeButton>
           </div>
         </div>
