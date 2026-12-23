@@ -278,10 +278,31 @@ func (c *Client) CreateCategory(ctx context.Context, name, savePath string) erro
 	if err != nil {
 		return err
 	}
+	if status == http.StatusConflict {
+		if exists, checkErr := c.categoryExists(ctx, name); checkErr == nil && exists {
+			return nil
+		}
+	}
 	if status >= 300 {
 		return fmt.Errorf("qbittorrent: create category %q failed (HTTP %d %q)", name, status, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+func (c *Client) categoryExists(ctx context.Context, name string) (bool, error) {
+	status, body, err := c.doRequest(ctx, http.MethodGet, "torrents/categories", nil, "", nil)
+	if err != nil {
+		return false, err
+	}
+	if status >= 300 {
+		return false, fmt.Errorf("qbittorrent: list categories failed (HTTP %d)", status)
+	}
+	var cats map[string]json.RawMessage
+	if err := json.Unmarshal(body, &cats); err != nil {
+		return false, err
+	}
+	_, ok := cats[name]
+	return ok, nil
 }
 
 type addTorrentResponse struct {

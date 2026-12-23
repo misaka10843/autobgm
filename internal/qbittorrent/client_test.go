@@ -636,3 +636,51 @@ func TestRenameFile(t *testing.T) {
 		}
 	})
 }
+
+func TestCreateCategoryIdempotentOn409(t *testing.T) {
+	t.Run("category already exists", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/auth/login":
+				w.WriteHeader(http.StatusNoContent)
+			case "/api/v2/torrents/createCategory":
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, "无法创建分类")
+			case "/api/v2/torrents/categories":
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"autobgm":{"name":"autobgm","savePath":"/media"}}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ts.Close()
+
+		client := testClient(ts)
+		if err := client.CreateCategory(context.Background(), "autobgm", "/media"); err != nil {
+			t.Fatalf("expected nil when category already exists, got %v", err)
+		}
+	})
+
+	t.Run("category missing on 409", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/auth/login":
+				w.WriteHeader(http.StatusNoContent)
+			case "/api/v2/torrents/createCategory":
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, "invalid category")
+			case "/api/v2/torrents/categories":
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ts.Close()
+
+		client := testClient(ts)
+		if err := client.CreateCategory(context.Background(), "autobgm", "/media"); err == nil {
+			t.Fatal("expected error when category does not exist on 409")
+		}
+	})
+}
