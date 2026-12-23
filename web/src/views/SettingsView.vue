@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   MoeButton,
   MoeCard,
@@ -13,10 +13,10 @@ import {
   MoeTextarea,
   type MoeOption,
 } from '@moetopia/ui'
-import { Save, Plug, Send, RefreshCw } from '@lucide/vue'
+import { Save, Plug, Send, RefreshCw, ExternalLink, RotateCcw } from '@lucide/vue'
 import { api } from '../api'
 import { useToast } from '../composables/useToast'
-import type { Config } from '../types'
+import type { Config, ConfigPreviewResponse } from '../types'
 import { errorMessage } from '../utils/format'
 
 const toast = useToast()
@@ -72,6 +72,75 @@ const config = ref<Config>({
 const mikanHostsText = ref('')
 const notifierHeadersText = ref('{}')
 const headersError = ref('')
+const savedSnapshot = ref('')
+const preview = ref<ConfigPreviewResponse | null>(null)
+let previewTimer: number | undefined
+
+function serializeDraft(): string {
+  return JSON.stringify({
+    config: config.value,
+    mikanHostsText: mikanHostsText.value,
+    notifierHeadersText: notifierHeadersText.value,
+  })
+}
+
+const isDirty = computed(() => savedSnapshot.value !== '' && serializeDraft() !== savedSnapshot.value)
+
+function captureSnapshot() {
+  savedSnapshot.value = serializeDraft()
+}
+
+function restoreSnapshot() {
+  if (!savedSnapshot.value) return
+  try {
+    const parsed = JSON.parse(savedSnapshot.value) as {
+      config: Config
+      mikanHostsText: string
+      notifierHeadersText: string
+    }
+    config.value = parsed.config
+    mikanHostsText.value = parsed.mikanHostsText
+    notifierHeadersText.value = parsed.notifierHeadersText
+    headersError.value = ''
+    schedulePreview()
+  } catch {
+    void loadConfig()
+  }
+}
+
+async function refreshPreview() {
+  try {
+    preview.value = await api.previewConfig({
+      rename_template: config.value.rename.template,
+      rss_cron: config.value.scheduler.rss_cron,
+      rename_cron: config.value.scheduler.rename_cron,
+      webhook_body_template: config.value.notifier.body_template,
+    })
+  } catch {
+    // ignore transient preview errors while typing
+  }
+}
+
+function schedulePreview() {
+  if (previewTimer !== undefined) {
+    window.clearTimeout(previewTimer)
+  }
+  previewTimer = window.setTimeout(() => {
+    void refreshPreview()
+  }, 250)
+}
+
+watch(
+  () => [
+    config.value.rename.template,
+    config.value.scheduler.rss_cron,
+    config.value.scheduler.rename_cron,
+    config.value.notifier.body_template,
+  ],
+  () => {
+    if (!loading.value) schedulePreview()
+  },
+)
 
 const methodOptions: MoeOption[] = [
   { value: 'POST', label: 'POST' },
@@ -157,6 +226,8 @@ async function loadConfig() {
       },
     }
     syncTextFieldsFromConfig(config.value)
+    captureSnapshot()
+    void refreshPreview()
   } catch (err) {
     toast.error('加载系统配置失败', errorMessage(err))
   } finally {
@@ -175,6 +246,7 @@ async function saveConfig() {
     const updated = await api.updateConfig(payload)
     config.value = updated
     syncTextFieldsFromConfig(updated)
+    captureSnapshot()
     toast.success('系统配置已保存')
   } catch (err) {
     toast.error('保存配置失败', errorMessage(err))
@@ -228,10 +300,16 @@ async function testWebhook() {
 }
 
 onMounted(loadConfig)
+
+onUnmounted(() => {
+  if (previewTimer !== undefined) {
+    window.clearTimeout(previewTimer)
+  }
+})
 </script>
 
 <template>
-  <div class="grid gap-6">
+  <div class="grid gap-6 pb-20">
     <MoePageHeading title="系统设置">
       <template #actions>
         <MoeButton variant="bordered" color="default" :loading="loading" @click="loadConfig">
@@ -309,12 +387,20 @@ onMounted(loadConfig)
       <!-- Rename -->
       <MoeCard title="重命名设置" layout="form">
         <div class="grid gap-4">
-          <MoeInput
-            v-model="config.rename.template"
-            label="文件名模板 (Go template)"
-            placeholder='S{{printf "%02d" .Season}}E{{printf "%02d" .Episode}}'
-            description="可用字段：.Title, .Year, .Season, .Episode, .Group, .Ext"
-          />
+          <div class="grid gap-1.5">
+            <MoeInput
+              v-model="config.rename.template"
+              label="文件名模板 (Go template)"
+              placeholder='S{{printf "%02d" .Season}}E{{printf "%02d" .Episode}}'
+              description="可用字段：.Title, .Season, .Episode, .EpStr, .Group"
+            />
+            <p v-if="preview?.rename_error" class="text-xs text-danger">
+              模板错误：{{ preview.rename_error }}
+            </p>
+            <p v-else-if="preview?.rename_preview" class="text-xs text-muted">
+              预览：<span class="font-medium text-foreground autobgm-mono">{{ preview.rename_preview }}</span>
+            </p>
+          </div>
           <MoeSwitch
             v-model="config.rename.include_subtitles"
             label="同步重命名外挂字幕"
@@ -347,11 +433,22 @@ onMounted(loadConfig)
               label="Bangumi API 地址"
               placeholder="https://api.bgm.tv"
             />
-            <MoePasswordInput
-              v-model="config.bangumi.access_token"
-              label="Bangumi Access Token（可选）"
-              description="提供后可提升 API 速率限制并访问 NSFW 条目"
-            />
+            <div class="grid gap-1.5">
+              <MoePasswordInput
+                v-model="config.bangumi.access_token"
+                label="Bangumi Access Token（可选）"
+                description="提升速率限制并访问受限条目"
+              />
+              <a
+                href="https://next.bgm.tv/demo/access-token"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex w-fit items-center gap-1 text-xs font-medium text-primary hover:underline"
+              >
+                前往 next.bgm.tv 获取 Token
+                <ExternalLink class="size-3" />
+              </a>
+            </div>
           </div>
         </div>
       </MoeCard>
@@ -368,7 +465,6 @@ onMounted(loadConfig)
             v-model="config.anibt.proxy"
             label="AniBT 代理（可选）"
             placeholder="留空则复用 Mikan 代理"
-            description="留空则复用 Mikan 代理"
           />
         </div>
       </MoeCard>
@@ -376,18 +472,32 @@ onMounted(loadConfig)
       <!-- Scheduler -->
       <MoeCard title="定时任务 (Cron)" layout="form">
         <div class="grid gap-4 md:grid-cols-2">
-          <MoeInput
-            v-model="config.scheduler.rss_cron"
-            label="RSS 同步周期"
-            placeholder="*/15 * * * *"
-            description="例如每 15 分钟：*/15 * * * *"
-          />
-          <MoeInput
-            v-model="config.scheduler.rename_cron"
-            label="重命名轮询周期"
-            placeholder="*/1 * * * *"
-            description="例如每 1 分钟：*/1 * * * *"
-          />
+          <div class="grid gap-1.5">
+            <MoeInput
+              v-model="config.scheduler.rss_cron"
+              label="RSS 同步周期"
+              placeholder="*/15 * * * *"
+            />
+            <p v-if="preview?.rss_cron_error" class="text-xs text-danger">
+              表达式错误：{{ preview.rss_cron_error }}
+            </p>
+            <p v-else-if="preview?.rss_next_runs?.length" class="text-xs text-muted">
+              下次运行：<span class="autobgm-mono">{{ preview.rss_next_runs.join(' · ') }}</span>
+            </p>
+          </div>
+          <div class="grid gap-1.5">
+            <MoeInput
+              v-model="config.scheduler.rename_cron"
+              label="重命名轮询周期"
+              placeholder="*/1 * * * *"
+            />
+            <p v-if="preview?.rename_cron_error" class="text-xs text-danger">
+              表达式错误：{{ preview.rename_cron_error }}
+            </p>
+            <p v-else-if="preview?.rename_next_runs?.length" class="text-xs text-muted">
+              下次运行：<span class="autobgm-mono">{{ preview.rename_next_runs.join(' · ') }}</span>
+            </p>
+          </div>
         </div>
       </MoeCard>
 
@@ -428,12 +538,21 @@ onMounted(loadConfig)
               :error="headersError"
               description='例如：{"Content-Type": "application/json", "Authorization": "Bearer ..."}'
             />
-            <MoeTextarea
-              v-model="config.notifier.body_template"
-              label="请求体模板 (Go template)"
-              :rows="4"
-              description="可用字段：.Event, .Title, .Message"
-            />
+            <div class="grid gap-1.5">
+              <MoeTextarea
+                v-model="config.notifier.body_template"
+                label="请求体模板 (Go template)"
+                :rows="4"
+                description="可用字段：.Event, .Title, .Message, .Season, .Episode, .BangumiID, .Timestamp"
+              />
+              <p v-if="preview?.webhook_error" class="text-xs text-danger">
+                模板错误：{{ preview.webhook_error }}
+              </p>
+              <pre
+                v-else-if="preview?.webhook_preview"
+                class="max-h-24 overflow-auto rounded-lg border border-line bg-surface-raised p-2 text-xs autobgm-mono"
+              >{{ preview.webhook_preview }}</pre>
+            </div>
           </div>
 
           <div class="flex flex-wrap items-center gap-3 pt-1">
@@ -444,6 +563,21 @@ onMounted(loadConfig)
           </div>
         </div>
       </MoeCard>
+    </div>
+
+    <div
+      v-if="isDirty"
+      class="fixed bottom-5 right-6 z-40 flex items-center gap-3 rounded-2xl border border-line bg-surface/95 px-4 py-2.5 shadow-lg backdrop-blur"
+    >
+      <span class="text-xs font-medium text-muted">有未保存的更改</span>
+      <MoeButton size="sm" variant="bordered" color="default" :disabled="saving" @click="restoreSnapshot">
+        <RotateCcw class="size-3.5" />
+        还原
+      </MoeButton>
+      <MoeButton size="sm" color="primary" :loading="saving" @click="saveConfig">
+        <Save class="size-3.5" />
+        保存设置
+      </MoeButton>
     </div>
   </div>
 </template>

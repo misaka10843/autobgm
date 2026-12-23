@@ -204,3 +204,45 @@ func TestScanLocalEpisodesEndpoint(t *testing.T) {
 		t.Fatalf("unexpected scan response: %+v", resp)
 	}
 }
+
+func TestConfigPreviewEndpoint(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+
+	body, _ := json.Marshal(map[string]string{
+		"rename_template":       `{{.Title}} - S{{printf "%02d" .Season}}E{{printf "%02d" .Episode}}`,
+		"rss_cron":              "*/15 * * * *",
+		"rename_cron":           "bad cron",
+		"webhook_body_template": `{"event":"{{.Event}}","ep":"{{.Episode}}"}`,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/config/preview", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		RenamePreview  string   `json:"rename_preview"`
+		RenameError    string   `json:"rename_error"`
+		RSSNextRuns    []string `json:"rss_next_runs"`
+		RSSCronError   string   `json:"rss_cron_error"`
+		RenameCronErr  string   `json:"rename_cron_error"`
+		WebhookPreview string   `json:"webhook_preview"`
+		WebhookError   string   `json:"webhook_error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.RenameError != "" || resp.RenamePreview != "葬送的芙莉莲 - S01E05.mkv" {
+		t.Fatalf("unexpected rename preview: %+v", resp)
+	}
+	if resp.RSSCronError != "" || len(resp.RSSNextRuns) != 3 {
+		t.Fatalf("unexpected rss cron preview: %+v", resp)
+	}
+	if resp.RenameCronErr == "" {
+		t.Fatalf("expected rename_cron_error for invalid cron")
+	}
+	if resp.WebhookError != "" || resp.WebhookPreview != `{"event":"rename","ep":"05"}` {
+		t.Fatalf("unexpected webhook preview: %+v", resp)
+	}
+}

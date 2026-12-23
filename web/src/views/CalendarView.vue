@@ -4,12 +4,13 @@ import {
   MoeBadge,
   MoeButton,
   MoeCard,
+  MoeDialog,
   MoeEmptyState,
   MoeSelect,
   MoeSpinner,
   type MoeOption,
 } from '@moetopia/ui'
-import { ChevronLeft, ChevronRight, RefreshCw, Rss, Star } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, ExternalLink, RefreshCw, Rss, Star } from '@lucide/vue'
 import { api } from '../api'
 import SiteButton from '../components/SiteButton.vue'
 import { useToast } from '../composables/useToast'
@@ -78,6 +79,25 @@ const selectedSeason = ref('')
 const loadingBangumi = ref(false)
 const bangumiLoaded = ref(false)
 const bangumiDays = ref<CalendarDay[]>([])
+
+const actionDialogOpen = ref(false)
+const actionTarget = ref<ScheduledAnime | null>(null)
+
+function openAnibtActionDialog(item: ScheduledAnime) {
+  actionTarget.value = item
+  actionDialogOpen.value = true
+}
+
+function openExternal(url: string) {
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+function confirmSubscribeTarget() {
+  if (!actionTarget.value) return
+  const bgmId = actionTarget.value.bgm_id
+  actionDialogOpen.value = false
+  emit('openAnibt', bgmId)
+}
 
 const seasonOptions = computed<MoeOption[]>(() =>
   (anibtCatalog.value?.available_seasons ?? []).map((s) => ({
@@ -632,7 +652,7 @@ onUnmounted(() => {
               :key="item.bgm_id"
               class="group flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-surface transition hover:-translate-y-0.5 hover:border-primary/60"
               :class="item.state === 'next' ? 'border-primary ring-1 ring-primary/40' : 'border-line'"
-              @click="emit('openAnibt', item.bgm_id)"
+              @click="openAnibtActionDialog(item)"
             >
               <div class="relative aspect-[2/3] w-full overflow-hidden bg-surface-raised">
                 <img
@@ -718,14 +738,15 @@ onUnmounted(() => {
             <div
               v-for="item in day.items"
               :key="item.id"
-              class="flex flex-col overflow-hidden rounded-xl border border-line bg-surface"
+              class="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-line bg-surface transition hover:-translate-y-0.5 hover:border-primary/60"
+              @click="openExternal(`https://bgm.tv/subject/${item.id}`)"
             >
               <div class="relative aspect-[2/3] w-full overflow-hidden bg-surface-raised">
                 <img
                   v-if="item.poster_url"
                   :src="item.poster_url"
                   :alt="displaySubjectTitle(item)"
-                  class="size-full object-cover"
+                  class="size-full object-cover transition duration-300 group-hover:scale-105"
                   loading="lazy"
                 />
                 <div v-else class="flex size-full items-center justify-center text-xs font-semibold text-muted">
@@ -738,8 +759,8 @@ onUnmounted(() => {
                 </h3>
                 <p v-if="item.date" class="text-[11px] text-muted">{{ item.date }}</p>
                 <div class="mt-auto grid grid-cols-2 gap-1.5 pt-1">
-                  <SiteButton site="anibt" size="sm" @click="emit('openAnibt', item.id)" />
-                  <SiteButton site="mikan" size="sm" @click="emit('searchMikan', displaySubjectTitle(item))" />
+                  <SiteButton site="anibt" size="sm" @click.stop="emit('openAnibt', item.id)" />
+                  <SiteButton site="mikan" size="sm" @click.stop="emit('searchMikan', displaySubjectTitle(item))" />
                 </div>
               </div>
             </div>
@@ -748,5 +769,63 @@ onUnmounted(() => {
         </section>
       </div>
     </template>
+
+    <MoeDialog
+      v-model:open="actionDialogOpen"
+      :title="actionTarget?.title || '番剧操作'"
+      close-label="关闭"
+      :show-close-action="false"
+      size="sm"
+    >
+      <div v-if="actionTarget" class="grid gap-4">
+        <div class="flex items-center gap-3">
+          <img
+            v-if="actionTarget.cover"
+            :src="actionTarget.cover"
+            :alt="actionTarget.title"
+            class="autobgm-poster-sm"
+          />
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-semibold">{{ actionTarget.title }}</p>
+            <p v-if="actionTarget.japanese_title" class="truncate text-xs text-muted">
+              {{ actionTarget.japanese_title }}
+            </p>
+            <div class="mt-1 flex flex-wrap items-center gap-1.5">
+              <MoeBadge color="primary" variant="flat">BGM #{{ actionTarget.bgm_id }}</MoeBadge>
+              <MoeBadge color="default" variant="flat">{{ actionTarget.timeText }}</MoeBadge>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid gap-2">
+          <MoeButton color="primary" @click="confirmSubscribeTarget">
+            <Rss class="size-4" />
+            添加订阅
+          </MoeButton>
+          <MoeButton
+            variant="bordered"
+            color="default"
+            @click="openExternal(`https://anibt.net/anime/${actionTarget.bgm_id}`); actionDialogOpen = false"
+          >
+            <ExternalLink class="size-4" />
+            打开 AniBT 页面
+          </MoeButton>
+          <MoeButton
+            variant="bordered"
+            color="default"
+            @click="openExternal(`https://bgm.tv/subject/${actionTarget.bgm_id}`); actionDialogOpen = false"
+          >
+            <ExternalLink class="size-4" />
+            打开 Bangumi 页面
+          </MoeButton>
+        </div>
+      </div>
+
+      <template #footer="{ close }">
+        <div class="flex justify-end">
+          <MoeButton variant="light" color="default" @click="close">取消</MoeButton>
+        </div>
+      </template>
+    </MoeDialog>
   </div>
 </template>

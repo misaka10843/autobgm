@@ -83,6 +83,7 @@ func NewServer(
 
 	mux.HandleFunc("GET /api/config", s.handleGetConfig)
 	mux.HandleFunc("PUT /api/config", s.handleUpdateConfig)
+	mux.HandleFunc("POST /api/config/preview", s.handlePreviewConfig)
 	mux.HandleFunc("POST /api/notifier/test", s.handleTestNotifier)
 
 	if distFS, err := fs.Sub(web.DistFS, "dist"); err == nil {

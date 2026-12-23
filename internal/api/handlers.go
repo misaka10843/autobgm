@@ -1,12 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"text/template"
 	"time"
+
+	"github.com/robfig/cron/v3"
 
 	"github.com/misaka10843/autobgm/internal/anibt"
 	"github.com/misaka10843/autobgm/internal/bangumi"
@@ -383,6 +387,100 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handlePreviewConfig(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RenameTemplate      string `json:"rename_template"`
+		RSSCron             string `json:"rss_cron"`
+		RenameCron          string `json:"rename_cron"`
+		WebhookBodyTemplate string `json:"webhook_body_template"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	resp := struct {
+		RenamePreview  string   `json:"rename_preview"`
+		RenameError    string   `json:"rename_error"`
+		RSSNextRuns    []string `json:"rss_next_runs"`
+		RSSCronError   string   `json:"rss_cron_error"`
+		RenameNextRuns []string `json:"rename_next_runs"`
+		RenameCronErr  string   `json:"rename_cron_error"`
+		WebhookPreview string   `json:"webhook_preview"`
+		WebhookError   string   `json:"webhook_error"`
+	}{
+		RSSNextRuns:    []string{},
+		RenameNextRuns: []string{},
+	}
+
+	renameSrc := strings.TrimSpace(req.RenameTemplate)
+	if renameSrc == "" {
+		renameSrc = `S{{printf "%02d" .Season}}E{{printf "%02d" .Episode}}`
+	}
+	if tmpl, err := template.New("rename").Option("missingkey=error").Parse(renameSrc); err != nil {
+		resp.RenameError = err.Error()
+	} else {
+		var buf bytes.Buffer
+		sample := renamer.TemplateData{
+			Title:   "葬送的芙莉莲",
+			Season:  1,
+			Episode: 5,
+			EpStr:   "05",
+			Group:   "LoliHouse",
+		}
+		if err := tmpl.Execute(&buf, sample); err != nil {
+			resp.RenameError = err.Error()
+		} else {
+			resp.RenamePreview = strings.TrimSpace(buf.String()) + ".mkv"
+		}
+	}
+
+	resp.RSSNextRuns, resp.RSSCronError = previewCron(req.RSSCron)
+	resp.RenameNextRuns, resp.RenameCronErr = previewCron(req.RenameCron)
+
+	if bodySrc := strings.TrimSpace(req.WebhookBodyTemplate); bodySrc != "" {
+		if tmpl, err := template.New("webhook").Option("missingkey=error").Parse(bodySrc); err != nil {
+			resp.WebhookError = err.Error()
+		} else {
+			var buf bytes.Buffer
+			sample := notifier.Payload{
+				Event:     "rename",
+				Title:     "葬送的芙莉莲",
+				Message:   "已整理 1 个文件 (S01E05.mkv)",
+				Season:    1,
+				Episode:   "05",
+				BangumiID: 400602,
+				Timestamp: time.Now().Format(time.RFC3339),
+			}
+			if err := tmpl.Execute(&buf, sample); err != nil {
+				resp.WebhookError = err.Error()
+			} else {
+				resp.WebhookPreview = buf.String()
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func previewCron(expr string) ([]string, string) {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return []string{}, ""
+	}
+	sched, err := cron.ParseStandard(expr)
+	if err != nil {
+		return []string{}, err.Error()
+	}
+	runs := make([]string, 0, 3)
+	t := time.Now()
+	for i := 0; i < 3; i++ {
+		t = sched.Next(t)
+		runs = append(runs, t.Format("2006-01-02 15:04"))
+	}
+	return runs, ""
 }
 
 func (s *Server) handleTestNotifier(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,7 @@ import type {
   BangumiSubject,
   CalendarDay,
   Config,
+  ConfigPreviewResponse,
   DryRunItem,
   HealthResponse,
   LibraryRenameItem,
@@ -135,6 +136,16 @@ export const api = {
     request<Config>('/api/config', {
       method: 'PUT',
       body: JSON.stringify(cfg),
+    }),
+  previewConfig: (payload: {
+    rename_template: string
+    rss_cron: string
+    rename_cron: string
+    webhook_body_template: string
+  }) =>
+    request<ConfigPreviewResponse>('/api/config/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   testNotifier: (cfg: NotifierConfig) =>
     request<{ ok?: boolean; error?: string }>('/api/notifier/test', {

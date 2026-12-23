@@ -260,3 +260,14 @@ export interface Config {
   scheduler: SchedulerConfig
   notifier: NotifierConfig
 }
+
+export interface ConfigPreviewResponse {
+  rename_preview: string
+  rename_error: string
+  rss_next_runs: string[]
+  rss_cron_error: string
+  rename_next_runs: string[]
+  rename_cron_error: string
+  webhook_preview: string
+  webhook_error: string
+}
