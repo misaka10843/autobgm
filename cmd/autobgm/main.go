@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/misaka10843/autobgm/internal/anibt"
 	"github.com/misaka10843/autobgm/internal/api"
 	"github.com/misaka10843/autobgm/internal/bangumi"
 	"github.com/misaka10843/autobgm/internal/config"
@@ -60,6 +61,10 @@ func run(cfgPath string) error {
 	qb := qbittorrent.NewClient(func() config.QBittorrentConfig {
 		return store.Get().QBittorrent
 	})
+	anibtClient := anibt.NewClient(
+		func() config.AniBTConfig { return store.Get().AniBT },
+		func() string { return store.Get().Mikan.Proxy },
+	)
 	bgm := bangumi.NewClient(
 		func() config.BangumiConfig { return store.Get().Bangumi },
 		func() config.MikanConfig { return store.Get().Mikan },
@@ -74,7 +79,7 @@ func run(cfgPath string) error {
 	}
 	defer sched.Stop()
 
-	handler := api.NewServer(store, database, qb, bgm, rssSvc, webhook, sched)
+	handler := api.NewServer(store, database, qb, anibtClient, bgm, rssSvc, webhook, sched)
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	srv := &http.Server{
 		Addr:              addr,

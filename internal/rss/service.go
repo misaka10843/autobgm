@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mmcdole/gofeed"
+	gofeedext "github.com/mmcdole/gofeed/extensions"
 
 	"github.com/misaka10843/autobgm/internal/bangumi"
 	"github.com/misaka10843/autobgm/internal/config"
@@ -62,6 +63,11 @@ func NewService(store *config.Store, database *db.DB, qb TorrentClient, bgm *ban
 }
 
 func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Subscription) {
+	if sub.BangumiID == 0 {
+		if id := ExtractBangumiIDFromRSS(sub.RSSURL); id > 0 {
+			sub.BangumiID = id
+		}
+	}
 	if sub.MikanID == "" {
 		sub.MikanID = ExtractMikanIDFromRSS(sub.RSSURL)
 	}
@@ -147,7 +153,7 @@ func (s *Service) PreviewRSS(ctx context.Context, rssURL, renameRegex string) ([
 		if guid == "" {
 			guid = strings.TrimSpace(item.Link)
 		}
-		parsed := parser.ParseRelease(title, renameRegex)
+		parsed := parseRSSItem(item, renameRegex)
 		items = append(items, PreviewItem{
 			Title:        title,
 			GUID:         guid,
@@ -278,7 +284,7 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 			continue
 		}
 
-		parsed := parser.ParseRelease(title, sub.RenameRegex)
+		parsed := parseRSSItem(item, sub.RenameRegex)
 		if parsed.IsCollection {
 			slog.Info("skipped collection release", "sub", sub.Title, "title", title)
 			continue
@@ -382,6 +388,45 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 	return nil
 }
 
+func parseRSSItem(item *gofeed.Item, renameRegex string) parser.ParsedRelease {
+	parsed := parser.ParseRelease(strings.TrimSpace(item.Title), renameRegex)
+	anibtExt, ok := item.Extensions["anibt"]
+	if !ok {
+		return parsed
+	}
+	epKey := firstExtValue(anibtExt, "episodeKey")
+	if strings.EqualFold(epKey, "BATCH") || strings.ContainsAny(epKey, "-~～") {
+		parsed.IsCollection = true
+	}
+	if !parsed.IsCollection {
+		if epStr := firstExtValue(anibtExt, "episode"); epStr != "" {
+			if n, err := strconv.Atoi(epStr); err == nil && n >= 0 {
+				parsed.EpisodeNum = n
+				parsed.Episode = parser.FormatEpisode(n, "", 0)
+			}
+		}
+	}
+	if verStr := strings.ToLower(strings.TrimPrefix(firstExtValue(anibtExt, "version"), "v")); verStr != "" {
+		if v, err := strconv.Atoi(verStr); err == nil && v >= 2 {
+			parsed.Revision = v
+		}
+	}
+	if parsed.Resolution == "" {
+		if resStr := firstExtValue(anibtExt, "resolution"); resStr != "" {
+			parsed.Resolution = resStr
+		}
+	}
+	return parsed
+}
+
+func firstExtValue(ns map[string][]gofeedext.Extension, key string) string {
+	vals := ns[key]
+	if len(vals) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(vals[0].Value)
+}
+
 func extractTorrentURL(item *gofeed.Item) string {
 	for _, enc := range item.Enclosures {
 		if enc.Type == "application/x-bittorrent" || strings.HasSuffix(strings.ToLower(enc.URL), ".torrent") || strings.HasPrefix(enc.URL, "magnet:") {
@@ -390,6 +435,11 @@ func extractTorrentURL(item *gofeed.Item) string {
 	}
 	if strings.HasPrefix(item.Link, "magnet:") || strings.HasSuffix(strings.ToLower(item.Link), ".torrent") {
 		return item.Link
+	}
+	if anibtExt, ok := item.Extensions["anibt"]; ok {
+		if u := firstExtValue(anibtExt, "torrentUrl"); u != "" {
+			return u
+		}
 	}
 	return ""
 }

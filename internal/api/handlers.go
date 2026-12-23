@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/misaka10843/autobgm/internal/anibt"
 	"github.com/misaka10843/autobgm/internal/bangumi"
 	"github.com/misaka10843/autobgm/internal/config"
 	"github.com/misaka10843/autobgm/internal/db"
@@ -199,6 +200,51 @@ func (s *Server) handleSearchMikan(w http.ResponseWriter, r *http.Request) {
 		items = []rss.MikanSearchItem{}
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleSearchAniBT(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		writeJSON(w, http.StatusOK, []anibt.SearchItem{})
+		return
+	}
+	limit := 10
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 25 {
+			limit = n
+		}
+	}
+	items, err := s.anibt.SearchBGM(r.Context(), q, limit)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleAniBTGroups(w http.ResponseWriter, r *http.Request) {
+	rawID := strings.TrimSpace(r.URL.Query().Get("bgm_id"))
+	bgmID, err := strconv.Atoi(rawID)
+	if err != nil || bgmID <= 0 {
+		writeError(w, http.StatusBadRequest, "valid bgm_id is required")
+		return
+	}
+	groups, err := s.anibt.GetAnimeGroups(r.Context(), bgmID)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, groups)
+}
+
+func (s *Server) handleAniBTSeasons(w http.ResponseWriter, r *http.Request) {
+	season := strings.TrimSpace(r.URL.Query().Get("season"))
+	catalog, err := s.anibt.GetSeasonAnime(r.Context(), season)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, catalog)
 }
 
 func (s *Server) handleSearchBangumi(w http.ResponseWriter, r *http.Request) {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/misaka10843/autobgm/internal/anibt"
 	"github.com/misaka10843/autobgm/internal/bangumi"
 	"github.com/misaka10843/autobgm/internal/config"
 	"github.com/misaka10843/autobgm/internal/db"
@@ -23,6 +24,7 @@ type Server struct {
 	store    *config.Store
 	db       *db.DB
 	qb       *qbittorrent.Client
+	anibt    *anibt.Client
 	bgm      *bangumi.Client
 	rss      *rss.Service
 	notifier *notifier.WebhookNotifier
@@ -34,6 +36,7 @@ func NewServer(
 	store *config.Store,
 	database *db.DB,
 	qb *qbittorrent.Client,
+	anibtClient *anibt.Client,
 	bgm *bangumi.Client,
 	rssSvc *rss.Service,
 	n *notifier.WebhookNotifier,
@@ -43,6 +46,7 @@ func NewServer(
 		store:    store,
 		db:       database,
 		qb:       qb,
+		anibt:    anibtClient,
 		bgm:      bgm,
 		rss:      rssSvc,
 		notifier: n,
@@ -61,6 +65,9 @@ func NewServer(
 
 	mux.HandleFunc("POST /api/rss/preview", s.handlePreviewRSS)
 	mux.HandleFunc("GET /api/mikan/search", s.handleSearchMikan)
+	mux.HandleFunc("GET /api/anibt/search", s.handleSearchAniBT)
+	mux.HandleFunc("GET /api/anibt/groups", s.handleAniBTGroups)
+	mux.HandleFunc("GET /api/anibt/seasons", s.handleAniBTSeasons)
 	mux.HandleFunc("GET /api/bangumi/search", s.handleSearchBangumi)
 	mux.HandleFunc("GET /api/bangumi/calendar", s.handleBangumiCalendar)
 

@@ -378,3 +378,53 @@ func TestSyncAllSkipsCollectionsAndUpgradesV2(t *testing.T) {
 		t.Fatalf("expected only 01v2 upgrade to be added, got %d", len(mockQB.added))
 	}
 }
+
+func TestAniBTRSSExtensions(t *testing.T) {
+	if got := ExtractBangumiIDFromRSS("https://anibt.net/rss/anime.xml?bgmId=543360&groupSlug=ani"); got != 543360 {
+		t.Fatalf("ExtractBangumiIDFromRSS = %d, want 543360", got)
+	}
+	if got := ExtractBangumiIDFromRSS("https://mikanani.me/RSS/Bangumi?bangumiId=3141&subgroupid=583"); got != 0 {
+		t.Fatalf("ExtractBangumiIDFromRSS should ignore Mikan bangumiId, got %d", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:anibt="https://anibt.net/xmlns/rss/1.0/">
+<channel><title>AniBT</title>
+	<item>
+		<guid>rel_1</guid>
+		<title>[Group] Some Anime Release Title</title>
+		<anibt:episode>7</anibt:episode>
+		<anibt:episodeKey>07</anibt:episodeKey>
+		<anibt:version>v2</anibt:version>
+		<anibt:resolution>1080p</anibt:resolution>
+		<anibt:torrentUrl>https://anibt.net/api/torrent/rel_1.torrent</anibt:torrentUrl>
+	</item>
+	<item>
+		<guid>rel_2</guid>
+		<title>[Group] Vol.2 BDRemux</title>
+		<anibt:episode>3</anibt:episode>
+		<anibt:episodeKey>3-4</anibt:episodeKey>
+		<anibt:version>v1</anibt:version>
+	</item>
+</channel></rss>`)
+	}))
+	defer srv.Close()
+
+	store := newTestStore(t, []string{srv.URL})
+	svc := NewService(store, nil, nil, nil, nil)
+	items, err := svc.PreviewRSS(context.Background(), srv.URL+"/anime.xml", "")
+	if err != nil {
+		t.Fatalf("PreviewRSS error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(items))
+	}
+	if items[0].EpisodeNum != 7 || items[0].Revision != 2 || items[0].IsCollection {
+		t.Fatalf("unexpected item[0]: %+v", items[0])
+	}
+	if !items[1].IsCollection {
+		t.Fatalf("expected item[1] episodeKey=3-4 to be marked collection: %+v", items[1])
+	}
+}

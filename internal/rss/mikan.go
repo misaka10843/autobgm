@@ -28,6 +28,7 @@ type MikanSearchItem struct {
 
 var (
 	reMikanBangumiID = regexp.MustCompile(`bangumiId=(\d+)`)
+	reAniBTBgmID     = regexp.MustCompile(`(?i)(?:^|[?&])bgmid=(\d+)`)
 	rePublishGroup   = regexp.MustCompile(`/Home/PublishGroup/`)
 )
 
@@ -37,6 +38,18 @@ func ExtractMikanIDFromRSS(rssURL string) string {
 		return ""
 	}
 	return m[1]
+}
+
+func ExtractBangumiIDFromRSS(rssURL string) int {
+	m := reAniBTBgmID.FindStringSubmatch(rssURL)
+	if len(m) < 2 {
+		return 0
+	}
+	id := 0
+	for _, ch := range m[1] {
+		id = id*10 + int(ch-'0')
+	}
+	return id
 }
 
 func httpClientWithProxy(proxyRaw string, timeout time.Duration) (*http.Client, error) {

@@ -36,7 +36,7 @@ func newTestServer(t *testing.T) (*Server, *config.Store, *db.DB) {
 		func(context.Context) error { return nil },
 		func(context.Context) error { return nil },
 	)
-	srv := NewServer(store, database, nil, nil, nil, notifier.NewWebhookNotifier(store), sched)
+	srv := NewServer(store, database, nil, nil, nil, nil, notifier.NewWebhookNotifier(store), sched)
 	return srv, store, database
 }
 
