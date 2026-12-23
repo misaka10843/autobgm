@@ -24,6 +24,10 @@ mikan:
     - "https://mikanime.tv"
   proxy: ""
 
+anibt:
+  base_url: "https://anibt.net"
+  proxy: ""
+
 bangumi:
   base_url: "https://api.bgm.tv"
   access_token: ""

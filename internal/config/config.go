@@ -16,6 +16,7 @@ type Config struct {
 	QBittorrent QBittorrentConfig `yaml:"qbittorrent" json:"qbittorrent"`
 	Rename      RenameConfig      `yaml:"rename" json:"rename"`
 	Mikan       MikanConfig       `yaml:"mikan" json:"mikan"`
+	AniBT       AniBTConfig       `yaml:"anibt" json:"anibt"`
 	Bangumi     BangumiConfig     `yaml:"bangumi" json:"bangumi"`
 	Scheduler   SchedulerConfig   `yaml:"scheduler" json:"scheduler"`
 	Notifier    NotifierConfig    `yaml:"notifier" json:"notifier"`
@@ -48,6 +49,11 @@ type RenameConfig struct {
 type MikanConfig struct {
 	Hosts []string `yaml:"hosts" json:"hosts"`
 	Proxy string   `yaml:"proxy" json:"proxy"`
+}
+
+type AniBTConfig struct {
+	BaseURL string `yaml:"base_url" json:"base_url"`
+	Proxy   string `yaml:"proxy" json:"proxy"`
 }
 
 type BangumiConfig struct {
@@ -93,6 +99,9 @@ func Default() Config {
 		},
 		Mikan: MikanConfig{
 			Hosts: []string{"https://mikanani.me", "https://mikanime.tv"},
+		},
+		AniBT: AniBTConfig{
+			BaseURL: "https://anibt.net",
 		},
 		Bangumi: BangumiConfig{
 			BaseURL: "https://api.bgm.tv",
