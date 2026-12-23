@@ -135,10 +135,10 @@ async function triggerRename() {
   runningRename.value = true
   try {
     await api.runRenameTask()
-    toast.success('已触发重命名整理任务')
+    toast.success('已触发下载完成整理任务')
     await loadAll()
   } catch (err) {
-    toast.error('触发重命名任务失败', errorMessage(err))
+    toast.error('触发整理任务失败', errorMessage(err))
   } finally {
     runningRename.value = false
   }
@@ -161,7 +161,7 @@ onMounted(loadAll)
         </MoeButton>
         <MoeButton variant="flat" color="secondary" :loading="runningRename" @click="triggerRename">
           <FolderSync class="size-4" />
-          立即执行重命名
+          立即检查并整理
         </MoeButton>
       </template>
     </MoePageHeading>
@@ -204,7 +204,7 @@ onMounted(loadAll)
         </template>
       </MoeCard>
 
-      <MoeCard title="自动重命名与 NFO">
+      <MoeCard title="下载完成整理（保种重命名与 NFO）">
         <div class="grid gap-3 text-sm">
           <div class="flex items-center justify-between gap-2">
             <span class="text-muted">运行状态</span>
@@ -224,7 +224,7 @@ onMounted(loadAll)
         <template #footer>
           <div class="flex justify-end">
             <MoeButton size="sm" variant="flat" color="secondary" :loading="runningRename" @click="triggerRename">
-              立即执行重命名
+              立即检查并整理
             </MoeButton>
           </div>
         </template>

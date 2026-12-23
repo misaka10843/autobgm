@@ -35,7 +35,7 @@ const config = ref<Config>({
     username: 'admin',
     password: '',
     category: 'autobgm',
-    download_path: '/downloads/autobgm',
+    download_path: '',
     media_path: '/media/Anime',
     local_media_path: './media/Anime',
   },
@@ -152,6 +152,26 @@ const eventOptions: MoeOption[] = [
   { value: 'rename', label: '整理重命名完成 (rename)' },
   { value: 'error', label: '任务异常 (error)' },
 ]
+
+const rssCronPresets = [
+  { label: '每 10 分钟', value: '*/10 * * * *' },
+  { label: '每 15 分钟', value: '*/15 * * * *' },
+  { label: '每 30 分钟', value: '*/30 * * * *' },
+  { label: '每小时', value: '0 * * * *' },
+]
+
+const renameCronPresets = [
+  { label: '每分钟', value: '*/1 * * * *' },
+  { label: '每 2 分钟', value: '*/2 * * * *' },
+  { label: '每 5 分钟', value: '*/5 * * * *' },
+  { label: '每 10 分钟', value: '*/10 * * * *' },
+]
+
+function crontabGuruUrl(expr: string) {
+  const cleaned = expr.trim()
+  if (!cleaned) return 'https://crontab.guru/'
+  return `https://crontab.guru/#${cleaned.replace(/\s+/g, '_')}`
+}
 
 function syncTextFieldsFromConfig(cfg: Config) {
   mikanHostsText.value = (cfg.mikan.hosts ?? []).join('\n')
@@ -352,9 +372,9 @@ onUnmounted(() => {
           <div class="grid gap-4 md:grid-cols-3">
             <MoeInput
               v-model="config.qbittorrent.download_path"
-              label="qB 下载路径"
-              placeholder="/downloads/autobgm"
-              description="qBittorrent 视角的下载目录"
+              label="qB 临时下载路径（可选）"
+              placeholder="留空则直接下载到媒体库对应番剧目录"
+              description="留空可免跨盘拷贝（建议在 qB 开启 .!qB 未完成后缀）；填写则先下到此目录，完成后再移动"
             />
             <MoeInput
               v-model="config.qbittorrent.media_path"
@@ -385,8 +405,11 @@ onUnmounted(() => {
       </MoeCard>
 
       <!-- Rename -->
-      <MoeCard title="重命名设置" layout="form">
+      <MoeCard title="下载完成自动整理（保种重命名）" layout="form">
         <div class="grid gap-4">
+          <p class="text-xs text-muted">
+            种子在 qBittorrent 下载完成后，自动通过 qB 原地重命名为 Jellyfin 规范文件名（保留做种）并写入 tvshow.nfo。
+          </p>
           <div class="grid gap-1.5">
             <MoeInput
               v-model="config.rename.template"
@@ -472,12 +495,37 @@ onUnmounted(() => {
       <!-- Scheduler -->
       <MoeCard title="定时任务 (Cron)" layout="form">
         <div class="grid gap-4 md:grid-cols-2">
-          <div class="grid gap-1.5">
+          <div class="grid gap-2">
             <MoeInput
               v-model="config.scheduler.rss_cron"
               label="RSS 同步周期"
               placeholder="*/15 * * * *"
             />
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="preset in rssCronPresets"
+                :key="preset.value"
+                type="button"
+                class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
+                :class="
+                  config.scheduler.rss_cron.trim() === preset.value
+                    ? 'border-primary bg-primary/10 text-primary font-medium'
+                    : 'border-divider text-muted hover:text-foreground'
+                "
+                @click="config.scheduler.rss_cron = preset.value"
+              >
+                {{ preset.label }}
+              </button>
+              <a
+                :href="crontabGuruUrl(config.scheduler.rss_cron)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-0.5 text-[11px] text-primary hover:underline ml-auto"
+              >
+                在 crontab.guru 中编写
+                <ExternalLink class="size-3" />
+              </a>
+            </div>
             <p v-if="preview?.rss_cron_error" class="text-xs text-danger">
               表达式错误：{{ preview.rss_cron_error }}
             </p>
@@ -485,12 +533,38 @@ onUnmounted(() => {
               下次运行：<span class="autobgm-mono">{{ preview.rss_next_runs.join(' · ') }}</span>
             </p>
           </div>
-          <div class="grid gap-1.5">
+          <div class="grid gap-2">
             <MoeInput
               v-model="config.scheduler.rename_cron"
-              label="重命名轮询周期"
+              label="完成整理与状态检查周期"
               placeholder="*/1 * * * *"
+              description="定时检查 qB 已完成种子执行保种重命名，并同步 qB 下载异常状态"
             />
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="preset in renameCronPresets"
+                :key="preset.value"
+                type="button"
+                class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
+                :class="
+                  config.scheduler.rename_cron.trim() === preset.value
+                    ? 'border-primary bg-primary/10 text-primary font-medium'
+                    : 'border-divider text-muted hover:text-foreground'
+                "
+                @click="config.scheduler.rename_cron = preset.value"
+              >
+                {{ preset.label }}
+              </button>
+              <a
+                :href="crontabGuruUrl(config.scheduler.rename_cron)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-0.5 text-[11px] text-primary hover:underline ml-auto"
+              >
+                在 crontab.guru 中编写
+                <ExternalLink class="size-3" />
+              </a>
+            </div>
             <p v-if="preview?.rename_cron_error" class="text-xs text-danger">
               表达式错误：{{ preview.rename_cron_error }}
             </p>
