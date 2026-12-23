@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/misaka10843/autobgm/internal/config"
 	"github.com/misaka10843/autobgm/internal/db"
 	"github.com/misaka10843/autobgm/internal/model"
+	"github.com/misaka10843/autobgm/internal/nfo"
 	"github.com/misaka10843/autobgm/internal/notifier"
 	"github.com/misaka10843/autobgm/internal/parser"
 	"github.com/misaka10843/autobgm/internal/qbittorrent"
@@ -37,6 +39,35 @@ func episodeKey(season, epNum int, frac string) string {
 		return ""
 	}
 	return fmt.Sprintf("S%02dE%02d%s", season, epNum, frac)
+}
+
+func formatAnimeFolder(title, year string) string {
+	clean := parser.SanitizePathSegment(title)
+	year = strings.TrimSpace(year)
+	if year != "" {
+		return fmt.Sprintf("%s (%s)", clean, year)
+	}
+	return clean
+}
+
+func buildDirectSavePath(mediaPath string, sub model.Subscription, season int) string {
+	useBackslash := strings.Contains(mediaPath, "\\") && !strings.Contains(mediaPath, "/")
+	joined := strings.TrimRight(strings.ReplaceAll(mediaPath, "\\", "/"), "/")
+	animeFolder := formatAnimeFolder(sub.Title, sub.Year)
+	if animeFolder != "" {
+		joined += "/" + animeFolder
+	}
+	if sub.EpisodeType != model.EpisodeTypeMovie {
+		seasonDir := fmt.Sprintf("Season %d", season)
+		if season == 0 {
+			seasonDir = "Specials"
+		}
+		joined += "/" + seasonDir
+	}
+	if useBackslash {
+		return strings.ReplaceAll(joined, "/", "\\")
+	}
+	return joined
 }
 
 type TorrentClient interface {
@@ -180,7 +211,11 @@ func (s *Service) SyncAll(ctx context.Context) error {
 
 	qbCfg := s.store.Get().QBittorrent
 	if qbCfg.Category != "" {
-		if err := s.qb.CreateCategory(ctx, qbCfg.Category, qbCfg.DownloadPath); err != nil {
+		catPath := strings.TrimSpace(qbCfg.DownloadPath)
+		if catPath == "" {
+			catPath = qbCfg.MediaPath
+		}
+		if err := s.qb.CreateCategory(ctx, qbCfg.Category, catPath); err != nil {
 			return fmt.Errorf("ensure qb category %s: %w", qbCfg.Category, err)
 		}
 	}
@@ -329,8 +364,21 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 			continue
 		}
 
+		savePath := strings.TrimSpace(cfg.QBittorrent.DownloadPath)
+		if savePath == "" {
+			savePath = buildDirectSavePath(cfg.QBittorrent.MediaPath, sub, effectiveSeason)
+		}
+		if cfg.QBittorrent.LocalMediaPath != "" && sub.BangumiID > 0 {
+			localAnimeDir := filepath.Join(cfg.QBittorrent.LocalMediaPath, formatAnimeFolder(sub.Title, sub.Year))
+			if created, err := nfo.EnsureTVShowNFO(localAnimeDir, sub.BangumiID); err != nil {
+				slog.Warn("ensure tvshow.nfo on push failed", "title", sub.Title, "err", err)
+			} else if created {
+				_ = s.db.AddActivityLog(ctx, "nfo", sub.Title, fmt.Sprintf("生成 tvshow.nfo (bangumiid=%d)", sub.BangumiID))
+			}
+		}
+
 		opts := qbittorrent.AddOptions{
-			SavePath: cfg.QBittorrent.DownloadPath,
+			SavePath: savePath,
 			Category: cfg.QBittorrent.Category,
 			Tags:     []string{subTag},
 		}

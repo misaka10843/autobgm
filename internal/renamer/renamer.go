@@ -60,14 +60,36 @@ type TemplateData struct {
 
 func (s *Service) ProcessCompleted(ctx context.Context) error {
 	cfg := s.store.Get()
-	torrents, err := s.qb.ListTorrents(ctx, "completed", cfg.QBittorrent.Category, "")
+	torrents, err := s.qb.ListTorrents(ctx, "", cfg.QBittorrent.Category, "")
 	if err != nil {
-		return fmt.Errorf("list completed torrents: %w", err)
+		return fmt.Errorf("list torrents: %w", err)
 	}
 
 	var firstErr error
 	for _, t := range torrents {
-		if t.Progress < 1.0 || hasTag(t.Tags, RenamedTag) || t.State == "moving" {
+		if t.State == "error" || t.State == "missingFiles" {
+			rec, recErr := s.db.GetTorrentByHash(ctx, t.Hash)
+			if recErr == nil && rec != nil && rec.Status != model.TorrentStatusFailed {
+				msg := fmt.Sprintf("qBittorrent 下载异常 (%s)", t.State)
+				_ = s.db.UpdateTorrentStatusByHash(ctx, t.Hash, model.TorrentStatusFailed, msg)
+				_ = s.db.AddActivityLog(ctx, "error", t.Name, msg)
+				if s.notifier != nil {
+					_ = s.notifier.Send(ctx, notifier.Payload{
+						Event:   "error",
+						Title:   t.Name,
+						Message: msg,
+					})
+				}
+			}
+			continue
+		}
+		if t.Progress < 1.0 {
+			if rec, recErr := s.db.GetTorrentByHash(ctx, t.Hash); recErr == nil && rec != nil && rec.Status == model.TorrentStatusFailed && strings.HasPrefix(rec.ErrorMsg, "qBittorrent 下载异常") {
+				_ = s.db.UpdateTorrentStatusByHash(ctx, t.Hash, model.TorrentStatusDownloading, "")
+			}
+			continue
+		}
+		if hasTag(t.Tags, RenamedTag) || t.State == "moving" {
 			continue
 		}
 		if err := s.processTorrent(ctx, cfg, t); err != nil {

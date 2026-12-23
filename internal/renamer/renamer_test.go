@@ -319,3 +319,77 @@ func TestProcessCompletedRevisionUpgrade(t *testing.T) {
 		t.Fatalf("unexpected renames: %v", renames)
 	}
 }
+
+func TestProcessCompletedSyncsQBErrorAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	store, err := config.LoadStore(filepath.Join(t.TempDir(), "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	sub := &model.Subscription{
+		Title:   "ErrTest",
+		Year:    "2026",
+		Season:  1,
+		RSSURL:  "https://example.com/rss",
+		Enabled: true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertTorrent(ctx, &model.TorrentRecord{
+		GUID:           "err-guid",
+		SubscriptionID: sub.ID,
+		Title:          "ErrTest - 10",
+		TorrentURL:     "magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		QBHash:         "errhash",
+		Status:         model.TorrentStatusDownloading,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	qb := &mockQB{
+		torrents: []qbittorrent.TorrentInfo{
+			{
+				Hash:     "errhash",
+				Name:     "[ANi] ErrTest - 10.mp4",
+				State:    "error",
+				Progress: 0.2,
+				Category: "autobgm",
+			},
+		},
+		moved:   map[string]string{},
+		renamed: map[string][][2]string{},
+		tags:    map[string][]string{},
+	}
+
+	svc := NewService(store, database, qb, nil)
+	if err := svc.ProcessCompleted(ctx); err != nil {
+		t.Fatalf("ProcessCompleted error: %v", err)
+	}
+	rec, err := database.GetTorrentByHash(ctx, "errhash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != model.TorrentStatusFailed || rec.ErrorMsg != "qBittorrent 下载异常 (error)" {
+		t.Fatalf("expected failed status with qB error msg, got %+v", rec)
+	}
+
+	qb.torrents[0].State = "downloading"
+	qb.torrents[0].Progress = 0.5
+	if err := svc.ProcessCompleted(ctx); err != nil {
+		t.Fatalf("ProcessCompleted recovery error: %v", err)
+	}
+	rec, err = database.GetTorrentByHash(ctx, "errhash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != model.TorrentStatusDownloading || rec.ErrorMsg != "" {
+		t.Fatalf("expected status recovered to downloading, got %+v", rec)
+	}
+}

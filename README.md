@@ -88,7 +88,7 @@ docker compose up -d
 
 | 配置项 | 视角 | 说明 |
 | --- | --- | --- |
-| `qbittorrent.download_path` | qBittorrent 容器 | 临时下载目录，**必须落在 qBittorrent 实际挂载的下载卷内**（例如 qBittorrent 挂载了 `/volume1/tmp:/data/downloads`，此处应填 `/data/downloads/autobgm`，不能保留未挂载的默认值 `/downloads/autobgm`）。 |
+| `qbittorrent.download_path` | qBittorrent 容器 | 可选。默认留空，直接下载到 `{media_path}/{番剧名} ({年份})/Season {季}`，下完原地重命名（零跨盘拷贝，建议在 qB 开启 `.!qB` 未完成后缀）。如需先下到临时盘，则必须填写 qBittorrent 容器内实际挂载的下载路径。 |
 | `qbittorrent.media_path` | qBittorrent 容器 | 媒体库路径，供下载完成后 `setLocation` 移动使用。 |
 | `qbittorrent.local_media_path` | `autobgm` 容器 | 挂载的同一物理媒体库路径，供写入 `tvshow.nfo`、扫描已有剧集与本地库整理使用。 |
 
@@ -122,7 +122,7 @@ qbittorrent:
   username: "admin"
   password: "adminadmin"
   category: "autobgm"
-  download_path: "/downloads/autobgm"
+  download_path: ""
   media_path: "/media/Anime"
   local_media_path: "./media/Anime"
 

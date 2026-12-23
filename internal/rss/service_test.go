@@ -428,3 +428,89 @@ func TestAniBTRSSExtensions(t *testing.T) {
 		t.Fatalf("expected item[1] episodeKey=3-4 to be marked collection: %+v", items[1])
 	}
 }
+
+func TestSyncAllDirectSavePathAndTempDownloadPath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Mikan</title>
+	<item>
+		<guid>direct-ep-1</guid>
+		<title>[ANi] 16bit的感动 - 01 [1080P]</title>
+		<enclosure url="magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" type="application/x-bittorrent" length="0"/>
+	</item>
+</channel></rss>`)
+	}))
+	defer srv.Close()
+
+	// Case 1: DownloadPath empty -> direct to media_path/{Title} ({Year})/Season {N} + early tvshow.nfo
+	mediaRoot := t.TempDir()
+	store := newTestStore(t, []string{srv.URL})
+	cfg := store.Get()
+	cfg.QBittorrent.DownloadPath = ""
+	cfg.QBittorrent.MediaPath = "/media/Anime"
+	cfg.QBittorrent.LocalMediaPath = mediaRoot
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	database, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	sub := &model.Subscription{
+		Title:      "16bit的感动",
+		Year:       "2023",
+		Season:     1,
+		BangumiID:  413741,
+		RSSURL:     srv.URL + "/rss.xml",
+		AirWeekday: -1,
+		Enabled:    true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+
+	qbDirect := &mockTorrentClient{}
+	bgm := bangumi.NewClient(func() config.BangumiConfig { return config.BangumiConfig{} }, func() config.MikanConfig { return config.MikanConfig{} })
+	svc := NewService(store, database, qbDirect, bgm, nil)
+	if err := svc.SyncAll(ctx); err != nil {
+		t.Fatalf("SyncAll direct error: %v", err)
+	}
+	if len(qbDirect.added) != 1 {
+		t.Fatalf("expected 1 added torrent, got %d", len(qbDirect.added))
+	}
+	wantDirect := "/media/Anime/16bit的感动 (2023)/Season 1"
+	if qbDirect.added[0].SavePath != wantDirect {
+		t.Fatalf("expected SavePath %q, got %q", wantDirect, qbDirect.added[0].SavePath)
+	}
+	nfoPath := filepath.Join(mediaRoot, "16bit的感动 (2023)", "tvshow.nfo")
+	if _, err := os.Stat(nfoPath); err != nil {
+		t.Fatalf("expected tvshow.nfo created at %s: %v", nfoPath, err)
+	}
+
+	// Case 2: DownloadPath configured -> push to temp DownloadPath
+	database2, err := db.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database2.Close()
+	if err := database2.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	cfg.QBittorrent.DownloadPath = "/data/downloads/autobgm"
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+	qbTemp := &mockTorrentClient{}
+	svc2 := NewService(store, database2, qbTemp, bgm, nil)
+	if err := svc2.SyncAll(ctx); err != nil {
+		t.Fatalf("SyncAll temp error: %v", err)
+	}
+	if len(qbTemp.added) != 1 || qbTemp.added[0].SavePath != "/data/downloads/autobgm" {
+		t.Fatalf("expected SavePath /data/downloads/autobgm, got %+v", qbTemp.added)
+	}
+}

@@ -10,7 +10,7 @@ qbittorrent:
   username: "admin"
   password: "adminadmin"
   category: "autobgm"
-  download_path: "/downloads/autobgm"
+  download_path: ""
   media_path: "/media/Anime"
   local_media_path: "./media/Anime"
 

@@ -89,7 +89,7 @@ func Default() Config {
 			Username:       "admin",
 			Password:       "adminadmin",
 			Category:       "autobgm",
-			DownloadPath:   "/downloads/autobgm",
+			DownloadPath:   "",
 			MediaPath:      "/media/Anime",
 			LocalMediaPath: "./media/Anime",
 		},
