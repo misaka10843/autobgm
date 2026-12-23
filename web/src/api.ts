@@ -9,6 +9,7 @@ import type {
   ConfigPreviewResponse,
   DryRunItem,
   HealthResponse,
+  LibraryListResponse,
   LibraryRenameItem,
   LocalEpisodeScan,
   MikanSearchItem,
@@ -117,6 +118,10 @@ export const api = {
   runRssTask: () => request<{ ok: boolean }>('/api/tasks/rss/run', { method: 'POST' }),
   runRenameTask: () => request<{ ok: boolean }>('/api/tasks/rename/run', { method: 'POST' }),
 
+  listLibrary: (path?: string) => {
+    const query = path ? `?path=${encodeURIComponent(path)}` : ''
+    return request<LibraryListResponse>(`/api/library/list${query}`)
+  },
   libraryDryRun: (folderPath: string, customRegex: string) =>
     request<DryRunItem[]>('/api/library/dry-run', {
       method: 'POST',
@@ -129,6 +134,10 @@ export const api = {
     request<{ renamed: number }>('/api/library/rename', {
       method: 'POST',
       body: JSON.stringify({ items }),
+    }),
+  deleteLibraryFile: (path: string) =>
+    request<{ ok: boolean }>(`/api/library/file?path=${encodeURIComponent(path)}`, {
+      method: 'DELETE',
     }),
 
   getConfig: () => request<Config>('/api/config'),

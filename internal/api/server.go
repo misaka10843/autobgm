@@ -81,8 +81,10 @@ func NewServer(
 	mux.HandleFunc("POST /api/tasks/rss/run", s.handleRunRSS)
 	mux.HandleFunc("POST /api/tasks/rename/run", s.handleRunRename)
 
+	mux.HandleFunc("GET /api/library/list", s.handleLibraryList)
 	mux.HandleFunc("POST /api/library/dry-run", s.handleLibraryDryRun)
 	mux.HandleFunc("POST /api/library/rename", s.handleLibraryRename)
+	mux.HandleFunc("DELETE /api/library/file", s.handleLibraryDeleteFile)
 
 	mux.HandleFunc("GET /api/config", s.handleGetConfig)
 	mux.HandleFunc("PUT /api/config", s.handleUpdateConfig)

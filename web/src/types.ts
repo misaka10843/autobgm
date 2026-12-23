@@ -116,13 +116,28 @@ export interface TasksStatusResponse {
   rename: TaskStatus
 }
 
+export interface LibraryFolder {
+  name: string
+  path: string
+  is_compliant: boolean
+  needs_rename: boolean
+}
+
+export interface LibraryListResponse {
+  path: string
+  folders: LibraryFolder[]
+}
+
 export interface DryRunItem {
   original_name: string
+  relative_path: string
   full_path: string
   new_name: string
   target_path: string
+  target_dir: string
   season: number
-  episode: number
+  episode: string
+  ext: string
   status: string
   conflict: boolean
 }

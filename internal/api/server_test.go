@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -262,5 +263,95 @@ func TestConfigPreviewEndpoint(t *testing.T) {
 	}
 	if resp.WebhookError != "" || resp.WebhookPreview != `{"event":"rename","ep":"05"}` {
 		t.Fatalf("unexpected webhook preview: %+v", resp)
+	}
+}
+
+func TestLibraryListAndDeleteEndpoints(t *testing.T) {
+	srv, store, _ := newTestServer(t)
+	root := t.TempDir()
+	cfg := store.Get()
+	cfg.QBittorrent.LocalMediaPath = root
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	compliantDir := filepath.Join(root, "Compliant (2024)")
+	if err := os.MkdirAll(filepath.Join(compliantDir, "Season 1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(compliantDir, "tvshow.nfo"), []byte("<tvshow/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	looseDir := filepath.Join(root, "Loose (2024)")
+	if err := os.MkdirAll(looseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	looseFile := filepath.Join(looseDir, "[ANi] Loose - 01.mp4")
+	if err := os.WriteFile(looseFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	emptyDir := filepath.Join(root, "Empty (2024)")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, ".hidden"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/library/list", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var listResp struct {
+		Path    string                  `json:"path"`
+		Folders []renamer.LibraryFolder `json:"folders"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Folders) != 3 {
+		t.Fatalf("expected 3 folders (hidden skipped), got %+v", listResp.Folders)
+	}
+	if listResp.Folders[0].Name != "Compliant (2024)" || !listResp.Folders[0].IsCompliant || listResp.Folders[0].NeedsRename {
+		t.Fatalf("unexpected compliant folder: %+v", listResp.Folders[0])
+	}
+	if listResp.Folders[1].Name != "Empty (2024)" || listResp.Folders[1].IsCompliant || listResp.Folders[1].NeedsRename {
+		t.Fatalf("unexpected empty folder: %+v", listResp.Folders[1])
+	}
+	if listResp.Folders[2].Name != "Loose (2024)" || listResp.Folders[2].IsCompliant || !listResp.Folders[2].NeedsRename {
+		t.Fatalf("unexpected loose folder: %+v", listResp.Folders[2])
+	}
+
+	// Reject directory deletion
+	req = httptest.NewRequest(http.MethodDelete, "/api/library/file?path="+url.QueryEscape(looseDir), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 deleting directory, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Delete file succeeds
+	req = httptest.NewRequest(http.MethodDelete, "/api/library/file?path="+url.QueryEscape(looseFile), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting file, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(looseFile); !os.IsNotExist(err) {
+		t.Fatalf("expected file to be deleted, stat err=%v", err)
+	}
+
+	// Missing file returns 404
+	req = httptest.NewRequest(http.MethodDelete, "/api/library/file?path="+url.QueryEscape(looseFile), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 deleting missing file, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

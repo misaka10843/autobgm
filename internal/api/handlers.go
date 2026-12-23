@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"text/template"
@@ -323,6 +324,44 @@ func (s *Server) handleRunRename(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		_ = s.sched.RunRename(ctx)
 	}()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleLibraryList(w http.ResponseWriter, r *http.Request) {
+	dirPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if dirPath == "" {
+		dirPath = strings.TrimSpace(s.store.Get().QBittorrent.LocalMediaPath)
+	}
+	if dirPath == "" {
+		writeError(w, http.StatusBadRequest, "local media path is not configured")
+		return
+	}
+	folders, err := renamer.ListLibraryFolders(dirPath)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":    dirPath,
+		"folders": folders,
+	})
+}
+
+func (s *Server) handleLibraryDeleteFile(w http.ResponseWriter, r *http.Request) {
+	filePath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if filePath == "" {
+		writeError(w, http.StatusBadRequest, "path is required")
+		return
+	}
+	err := renamer.DeleteLocalFile(filePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
