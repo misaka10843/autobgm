@@ -11,6 +11,9 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/misaka10843/autobgm/internal/anibt"
 	"github.com/misaka10843/autobgm/internal/api"
@@ -34,12 +37,45 @@ func main() {
 		defaultCfg = "./config.yaml"
 	}
 	cfgPath := flag.String("config", defaultCfg, "path to config YAML file")
+	healthcheck := flag.Bool("healthcheck", false, "run HTTP healthcheck against local server and exit")
 	flag.Parse()
+
+	if *healthcheck {
+		if err := runHealthcheck(*cfgPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	if err := run(*cfgPath); err != nil {
 		slog.Error("fatal error", "err", err)
 		os.Exit(1)
 	}
+}
+
+func runHealthcheck(cfgPath string) error {
+	port := config.Default().Server.Port
+	if data, err := os.ReadFile(cfgPath); err == nil {
+		var partial struct {
+			Server struct {
+				Port int `yaml:"port"`
+			} `yaml:"server"`
+		}
+		if err := yaml.Unmarshal(data, &partial); err == nil && partial.Server.Port > 0 {
+			port = partial.Server.Port
+		}
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", port))
+	if err != nil {
+		return fmt.Errorf("healthcheck request failed: %w", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck unexpected status: %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func run(cfgPath string) error {

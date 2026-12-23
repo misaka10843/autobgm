@@ -58,6 +58,24 @@ func TestHealthEndpoint(t *testing.T) {
 	}
 }
 
+func TestHealthzEndpoint(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var resp map[string]bool
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp["ok"] {
+		t.Fatalf("expected ok=true, got %+v", resp)
+	}
+}
+
 func TestSubscriptionCRUD(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 

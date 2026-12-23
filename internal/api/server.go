@@ -54,6 +54,9 @@ func NewServer(
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 
 	mux.HandleFunc("GET /api/subscriptions", s.handleListSubscriptions)

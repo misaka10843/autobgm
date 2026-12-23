@@ -158,7 +158,7 @@ notifier:
 
 ## 本地开发与构建
 
-构建依赖：Go 1.27+、Node.js 22+、pnpm 10（`packageManager: pnpm@10.34.9`）。
+构建依赖：Go 1.27+、Node.js 22+、pnpm 12（`packageManager: pnpm@12.30.1`）。
 
 ### 本地开发（`@dekit/cli`）
 

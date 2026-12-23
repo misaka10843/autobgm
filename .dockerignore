@@ -13,5 +13,6 @@ web/dist
 *.db-wal
 config.yaml
 config.yml
+configs/config.dev.yaml
 autobgm
 autobgm.exe
