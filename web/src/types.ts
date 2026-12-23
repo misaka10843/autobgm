@@ -196,6 +196,8 @@ export interface AniBTSeasonAnimeItem {
   format: string
   rating: number
   episodes: number
+  airing_at: number
+  schedule_status: string
   weekday: number
   weekday_label: string
   rss_release_count: number

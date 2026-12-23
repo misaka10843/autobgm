@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   MoeBadge,
   MoeButton,
   MoeCard,
   MoeEmptyState,
-  MoePageHeading,
   MoeSelect,
   MoeSpinner,
-  MoeTabs,
   type MoeOption,
 } from '@moetopia/ui'
-import { RefreshCw, Search, Sparkles } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, RefreshCw, Rss, Search, Star } from '@lucide/vue'
 import { api } from '../api'
 import { useToast } from '../composables/useToast'
 import type {
+  AniBTSeasonAnimeItem,
   AniBTSeasonCatalog,
   BangumiSubject,
   CalendarDay,
@@ -30,75 +29,239 @@ const emit = defineEmits<{
 const toast = useToast()
 
 const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
-const todayWeekday = (new Date().getDay() + 6) % 7
 
-const activeTab = ref('mine')
-const tabItems: MoeOption[] = [
-  { value: 'mine', label: '我的追番日历' },
-  { value: 'anibt', label: 'AniBT 季度新番' },
-  { value: 'seasonal', label: '本季新番放送表' },
-]
+type CalendarMode = 'anibt' | 'mine' | 'bangumi'
 
-const loadingMine = ref(true)
-const loadingSeasonal = ref(false)
-const seasonalLoaded = ref(false)
-const loadingAnibt = ref(false)
+const mode = ref<CalendarMode>('anibt')
+const now = ref(new Date())
+let clockTimer: number | undefined
+
+const todayWeekday = computed(() => (now.value.getDay() + 6) % 7)
+const selectedWeekday = ref((new Date().getDay() + 6) % 7)
+
+const rollingWeek = computed(() => {
+  const base = now.value
+  return Array.from({ length: 7 }, (_, offset) => {
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset)
+    const wd = (d.getDay() + 6) % 7
+    const month = d.getMonth() + 1
+    const day = d.getDate()
+    return {
+      offset,
+      dateNum: day,
+      monthDay: `${month}/${day}`,
+      weekday: wd,
+      label: WEEKDAYS[wd],
+      isToday: offset === 0,
+    }
+  })
+})
+
+const selectedDay = computed(
+  () => rollingWeek.value.find((d) => d.weekday === selectedWeekday.value) ?? rollingWeek.value[0],
+)
+
+const nowTimeText = computed(() => {
+  const h = String(now.value.getHours()).padStart(2, '0')
+  const m = String(now.value.getMinutes()).padStart(2, '0')
+  return `${h}:${m}`
+})
+
+const nowMinutes = computed(() => now.value.getHours() * 60 + now.value.getMinutes())
+
+const loadingAnibt = ref(true)
 const anibtLoaded = ref(false)
-
-const subscriptions = ref<Subscription[]>([])
-const seasonalDays = ref<CalendarDay[]>([])
 const anibtCatalog = ref<AniBTSeasonCatalog | null>(null)
 const selectedSeason = ref('')
 
+const loadingMine = ref(false)
+const mineLoaded = ref(false)
+const subscriptions = ref<Subscription[]>([])
+
+const loadingBangumi = ref(false)
+const bangumiLoaded = ref(false)
+const bangumiDays = ref<CalendarDay[]>([])
+
 const seasonOptions = computed<MoeOption[]>(() =>
-  (anibtCatalog.value?.available_seasons ?? []).map((s) => ({ value: s, label: s })),
+  (anibtCatalog.value?.available_seasons ?? []).map((s) => ({
+    value: s,
+    label: s === anibtCatalog.value?.current_season ? `${s} (当季)` : s,
+  })),
 )
 
-const myGroups = computed(() => {
-  const groups: { key: string; weekday: number; label: string; items: Subscription[] }[] =
-    WEEKDAYS.map((label, idx) => ({
-      key: `wd-${idx}`,
-      weekday: idx,
-      label,
-      items: subscriptions.value.filter((s) => s.enabled && s.air_weekday === idx),
-    }))
-
-  const unscheduled = subscriptions.value.filter(
-    (s) => s.enabled && (typeof s.air_weekday !== 'number' || s.air_weekday < 0 || s.air_weekday > 6),
-  )
-  if (unscheduled.length > 0) {
-    groups.push({
-      key: 'wd-unknown',
-      weekday: -1,
-      label: '未排期',
-      items: unscheduled,
-    })
-  }
-  return groups
+const currentSeasonIdx = computed(() => {
+  const list = anibtCatalog.value?.available_seasons ?? []
+  return list.indexOf(selectedSeason.value)
 })
 
-async function loadMine() {
-  loadingMine.value = true
-  try {
-    subscriptions.value = (await api.listSubscriptions()) ?? []
-  } catch (err) {
-    toast.error('加载订阅列表失败', errorMessage(err))
-  } finally {
-    loadingMine.value = false
+function formatClock(unixSeconds: number): { text: string; minutes: number } | null {
+  if (!unixSeconds || unixSeconds <= 0) return null
+  const d = new Date(unixSeconds * 1000)
+  if (Number.isNaN(d.getTime())) return null
+  const h = d.getHours()
+  const m = d.getMinutes()
+  return {
+    text: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`,
+    minutes: h * 60 + m,
   }
 }
 
-async function loadSeasonal() {
-  loadingSeasonal.value = true
-  try {
-    seasonalDays.value = (await api.getBangumiCalendar()) ?? []
-    seasonalLoaded.value = true
-  } catch (err) {
-    toast.error('加载本季放送表失败', errorMessage(err))
-  } finally {
-    loadingSeasonal.value = false
-  }
+function formatCountdown(deltaMinutes: number): string {
+  if (deltaMinutes <= 0) return '即将播出'
+  if (deltaMinutes < 60) return `${deltaMinutes} 分钟后`
+  const h = Math.floor(deltaMinutes / 60)
+  const m = deltaMinutes % 60
+  return m === 0 ? `${h} 小时后` : `${h} 小时 ${m} 分后`
 }
+
+interface ScheduledAnime extends AniBTSeasonAnimeItem {
+  timeText: string
+  minutes: number | null
+  state: 'tbd' | 'aired' | 'upcoming' | 'next'
+  countdown: string
+}
+
+const anibtCountByWeekday = computed(() => {
+  const map: Record<number, number> = {}
+  for (const day of anibtCatalog.value?.by_weekday ?? []) {
+    map[day.weekday] = day.animes.length
+  }
+  return map
+})
+
+const mineCountByWeekday = computed(() => {
+  const map: Record<number, number> = {}
+  for (const sub of subscriptions.value) {
+    if (!sub.enabled) continue
+    if (sub.air_weekday >= 0 && sub.air_weekday <= 6) {
+      map[sub.air_weekday] = (map[sub.air_weekday] ?? 0) + 1
+    }
+  }
+  return map
+})
+
+const bangumiCountByWeekday = computed(() => {
+  const map: Record<number, number> = {}
+  for (const day of bangumiDays.value) {
+    map[day.weekday] = day.items.length
+  }
+  return map
+})
+
+function countForWeekday(wd: number): number {
+  if (mode.value === 'anibt') return anibtCountByWeekday.value[wd] ?? 0
+  if (mode.value === 'mine') return mineCountByWeekday.value[wd] ?? 0
+  return bangumiCountByWeekday.value[wd] ?? 0
+}
+
+const selectedAnibtItems = computed<ScheduledAnime[]>(() => {
+  const day = anibtCatalog.value?.by_weekday.find((d) => d.weekday === selectedWeekday.value)
+  if (!day) return []
+  const isToday = selectedWeekday.value === todayWeekday.value
+
+  const enriched: ScheduledAnime[] = day.animes.map((item) => {
+    const parsed = formatClock(item.airing_at)
+    return {
+      ...item,
+      timeText: parsed ? parsed.text : '待公布',
+      minutes: parsed ? parsed.minutes : null,
+      state: parsed ? 'upcoming' : 'tbd',
+      countdown: '',
+    }
+  })
+
+  enriched.sort((a, b) => {
+    if (a.minutes === null && b.minutes === null) return a.bgm_id - b.bgm_id
+    if (a.minutes === null) return -1
+    if (b.minutes === null) return 1
+    return a.minutes - b.minutes
+  })
+
+  let nextAssigned = false
+  for (const item of enriched) {
+    if (item.minutes === null) {
+      item.state = 'tbd'
+      continue
+    }
+    if (isToday) {
+      if (item.minutes <= nowMinutes.value) {
+        item.state = 'aired'
+      } else if (!nextAssigned) {
+        item.state = 'next'
+        item.countdown = formatCountdown(item.minutes - nowMinutes.value)
+        nextAssigned = true
+      } else {
+        item.state = 'upcoming'
+      }
+    } else if (!nextAssigned) {
+      item.state = 'next'
+      item.countdown = selectedDay.value.label
+      nextAssigned = true
+    } else {
+      item.state = 'upcoming'
+    }
+  }
+  return enriched
+})
+
+const nextUpAnime = computed<ScheduledAnime | null>(
+  () => selectedAnibtItems.value.find((i) => i.state === 'next') ?? null,
+)
+
+const timelineStats = computed(() => {
+  let aired = 0
+  let upcoming = 0
+  let tbd = 0
+  for (const item of selectedAnibtItems.value) {
+    if (item.state === 'tbd') tbd++
+    else if (item.state === 'aired') aired++
+    else upcoming++
+  }
+  return { aired, upcoming, tbd }
+})
+
+const timelineNodes = computed(() => {
+  const seen = new Set<string>()
+  const nodes: { text: string; minutes: number; isNext: boolean; isAired: boolean }[] = []
+  for (const item of selectedAnibtItems.value) {
+    if (item.minutes === null || seen.has(item.timeText)) continue
+    seen.add(item.timeText)
+    nodes.push({
+      text: item.timeText,
+      minutes: item.minutes,
+      isNext: item.state === 'next',
+      isAired: item.state === 'aired',
+    })
+  }
+  return nodes
+})
+
+const selectedMineSubs = computed(() =>
+  subscriptions.value.filter((s) => s.enabled && s.air_weekday === selectedWeekday.value),
+)
+
+const unscheduledMineSubs = computed(() =>
+  subscriptions.value.filter(
+    (s) => s.enabled && (typeof s.air_weekday !== 'number' || s.air_weekday < 0 || s.air_weekday > 6),
+  ),
+)
+
+const selectedBangumiItems = computed<BangumiSubject[]>(() => {
+  const day = bangumiDays.value.find((d) => d.weekday === selectedWeekday.value)
+  return day?.items ?? []
+})
+
+const headerItemCount = computed(() => {
+  if (mode.value === 'anibt') return selectedAnibtItems.value.length
+  if (mode.value === 'mine') return selectedMineSubs.value.length
+  return selectedBangumiItems.value.length
+})
+
+const activeLoading = computed(() => {
+  if (mode.value === 'anibt') return loadingAnibt.value
+  if (mode.value === 'mine') return loadingMine.value
+  return loadingBangumi.value
+})
 
 async function loadAnibtSeason(season?: string) {
   loadingAnibt.value = true
@@ -114,306 +277,483 @@ async function loadAnibtSeason(season?: string) {
   }
 }
 
+async function loadMine() {
+  loadingMine.value = true
+  try {
+    subscriptions.value = (await api.listSubscriptions()) ?? []
+    mineLoaded.value = true
+  } catch (err) {
+    toast.error('加载订阅列表失败', errorMessage(err))
+  } finally {
+    loadingMine.value = false
+  }
+}
+
+async function loadBangumi() {
+  loadingBangumi.value = true
+  try {
+    bangumiDays.value = (await api.getBangumiCalendar()) ?? []
+    bangumiLoaded.value = true
+  } catch (err) {
+    toast.error('加载 Bangumi 放送表失败', errorMessage(err))
+  } finally {
+    loadingBangumi.value = false
+  }
+}
+
+function switchMode(next: CalendarMode) {
+  mode.value = next
+  if (next === 'anibt' && !anibtLoaded.value) void loadAnibtSeason()
+  if (next === 'mine' && !mineLoaded.value) void loadMine()
+  if (next === 'bangumi' && !bangumiLoaded.value) void loadBangumi()
+}
+
 function handleSeasonChange(val: string | undefined) {
   if (!val || val === selectedSeason.value) return
   void loadAnibtSeason(val)
 }
 
-function handleTabChange(val: string | undefined) {
-  if (!val) return
-  activeTab.value = val
-  if (val === 'anibt' && !anibtLoaded.value) {
-    void loadAnibtSeason()
-  } else if (val === 'seasonal' && !seasonalLoaded.value) {
-    void loadSeasonal()
-  }
+function stepSeason(delta: number) {
+  const list = anibtCatalog.value?.available_seasons ?? []
+  const idx = currentSeasonIdx.value
+  if (idx < 0) return
+  const next = list[idx + delta]
+  if (next) void loadAnibtSeason(next)
 }
 
 function refreshActive() {
-  if (activeTab.value === 'mine') {
-    void loadMine()
-  } else if (activeTab.value === 'anibt') {
-    void loadAnibtSeason(selectedSeason.value || undefined)
-  } else {
-    void loadSeasonal()
-  }
+  if (mode.value === 'anibt') void loadAnibtSeason(selectedSeason.value || undefined)
+  else if (mode.value === 'mine') void loadMine()
+  else void loadBangumi()
 }
 
 function displaySubjectTitle(item: BangumiSubject) {
   return item.name_cn || item.name
 }
 
-onMounted(loadMine)
+onMounted(() => {
+  void loadAnibtSeason()
+  clockTimer = window.setInterval(() => {
+    now.value = new Date()
+  }, 30_000)
+})
+
+onUnmounted(() => {
+  if (clockTimer !== undefined) {
+    window.clearInterval(clockTimer)
+  }
+})
 </script>
 
 <template>
-  <div class="grid gap-6">
-    <MoePageHeading
-      title="番剧日历"
-      description="按星期查看我的追番更新与 Bangumi.tv 当季新番放送表，一键跳转 Mikan 搜索订阅。"
-    >
-      <template #actions>
+  <div class="grid gap-5">
+    <!-- Header row -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-baseline gap-3">
+        <h1 class="text-2xl font-bold tracking-tight">
+          {{ selectedDay.isToday ? '今日放送' : `${selectedDay.label}放送` }}
+        </h1>
+        <span class="text-sm text-muted">
+          {{ selectedDay.monthDay }} {{ selectedDay.label }} · {{ headerItemCount }} 部
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-end gap-2">
+        <div class="inline-flex rounded-xl border border-line bg-surface p-0.5">
+          <button
+            type="button"
+            class="rounded-lg px-3 py-1.5 text-xs font-medium transition"
+            :class="mode === 'anibt' ? 'bg-primary text-on-primary' : 'text-muted hover:text-foreground'"
+            @click="switchMode('anibt')"
+          >
+            新番放送
+          </button>
+          <button
+            type="button"
+            class="rounded-lg px-3 py-1.5 text-xs font-medium transition"
+            :class="mode === 'mine' ? 'bg-primary text-on-primary' : 'text-muted hover:text-foreground'"
+            @click="switchMode('mine')"
+          >
+            我的追番
+          </button>
+          <button
+            type="button"
+            class="rounded-lg px-3 py-1.5 text-xs font-medium transition"
+            :class="mode === 'bangumi' ? 'bg-primary text-on-primary' : 'text-muted hover:text-foreground'"
+            @click="switchMode('bangumi')"
+          >
+            Bangumi
+          </button>
+        </div>
+
+        <template v-if="mode === 'anibt' && seasonOptions.length > 0">
+          <MoeButton
+            size="sm"
+            variant="bordered"
+            color="default"
+            icon-only
+            aria-label="上一季度"
+            :disabled="currentSeasonIdx <= 0"
+            @click="stepSeason(-1)"
+          >
+            <ChevronLeft class="size-4" />
+          </MoeButton>
+          <div class="w-40">
+            <MoeSelect
+              :model-value="selectedSeason"
+              label="季度"
+              :options="seasonOptions"
+              @update:model-value="handleSeasonChange"
+            />
+          </div>
+          <MoeButton
+            size="sm"
+            variant="bordered"
+            color="default"
+            icon-only
+            aria-label="下一季度"
+            :disabled="currentSeasonIdx < 0 || currentSeasonIdx >= seasonOptions.length - 1"
+            @click="stepSeason(1)"
+          >
+            <ChevronRight class="size-4" />
+          </MoeButton>
+        </template>
+
         <MoeButton
+          size="sm"
           variant="bordered"
           color="default"
-          :loading="activeTab === 'mine' ? loadingMine : activeTab === 'anibt' ? loadingAnibt : loadingSeasonal"
+          :loading="activeLoading"
           @click="refreshActive"
         >
-          <RefreshCw class="size-4" />
+          <RefreshCw class="size-3.5" />
           刷新
         </MoeButton>
-      </template>
-    </MoePageHeading>
+      </div>
+    </div>
 
-    <MoeTabs
-      label="日历视图切换"
-      :model-value="activeTab"
-      :items="tabItems"
-      variant="segmented"
-      @update:model-value="handleTabChange"
-    >
-      <template #mine>
-        <div v-if="loadingMine" class="flex justify-center py-12">
-          <MoeSpinner label="正在加载我的追番日历..." />
+    <!-- 7-day rolling strip -->
+    <div class="grid grid-cols-7 gap-2 overflow-x-auto pb-1">
+      <button
+        v-for="day in rollingWeek"
+        :key="day.offset"
+        type="button"
+        class="relative flex min-w-[96px] items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition"
+        :class="
+          selectedWeekday === day.weekday
+            ? 'border-primary bg-primary/10 shadow-sm'
+            : 'border-line bg-surface hover:border-primary/40'
+        "
+        @click="selectedWeekday = day.weekday"
+      >
+        <span
+          class="text-lg font-bold tabular-nums leading-none"
+          :class="selectedWeekday === day.weekday ? 'text-primary' : ''"
+        >
+          {{ day.dateNum }}
+        </span>
+        <div class="min-w-0 leading-tight">
+          <p class="text-xs font-semibold">{{ day.label }}</p>
+          <p class="text-[11px] text-muted">{{ countForWeekday(day.weekday) }} 部</p>
+        </div>
+        <span
+          v-if="day.isToday"
+          class="absolute right-1.5 top-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-on-primary"
+        >
+          今天
+        </span>
+      </button>
+    </div>
+
+    <!-- Live timeline bar (AniBT mode) -->
+    <MoeCard v-if="mode === 'anibt' && selectedAnibtItems.length > 0" padding="md">
+      <div class="flex flex-col gap-4 lg:flex-row lg:items-center">
+        <!-- Clock & summary -->
+        <div class="shrink-0 lg:w-44">
+          <p class="text-xs text-muted">现在</p>
+          <p class="text-2xl font-bold tabular-nums text-primary">{{ nowTimeText }}</p>
+          <p class="mt-0.5 text-xs text-muted">
+            已播 {{ timelineStats.aired }} · 待播 {{ timelineStats.upcoming }} · 时间未定 {{ timelineStats.tbd }}
+          </p>
         </div>
 
-        <MoeCard v-else-if="subscriptions.filter((s) => s.enabled).length === 0">
-          <MoeEmptyState
-            title="暂无启用的追番订阅"
-            description="在「追番订阅」中添加番剧后，将按放送星期展示在此日历中。"
-          />
-        </MoeCard>
-
-        <div v-else class="grid gap-4 pt-4">
-          <MoeCard
-            v-for="group in myGroups"
-            :key="group.key"
-            padding="md"
-          >
-            <div class="mb-3 flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <h3 class="text-base font-semibold">{{ group.label }}</h3>
-                <MoeBadge v-if="group.weekday === todayWeekday" color="primary">今天</MoeBadge>
-              </div>
-              <MoeBadge color="default" variant="flat">{{ group.items.length }} 部</MoeBadge>
-            </div>
-
-            <div v-if="group.items.length > 0" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div
-                v-for="sub in group.items"
-                :key="sub.id"
-                class="flex gap-3 rounded-xl border border-line bg-surface p-2.5"
+        <!-- Horizontal timeline -->
+        <div class="min-w-0 flex-1 overflow-x-auto">
+          <div class="relative flex min-w-[320px] items-center gap-6 px-2 py-4">
+            <div class="pointer-events-none absolute left-2 right-2 top-1/2 border-t border-dashed border-line" />
+            <div
+              v-for="node in timelineNodes"
+              :key="node.text"
+              class="relative z-10 flex flex-col items-center gap-1.5"
+            >
+              <span
+                class="text-[11px] font-medium tabular-nums"
+                :class="node.isNext ? 'text-primary font-bold' : node.isAired ? 'text-muted/60' : 'text-muted'"
               >
-                <img
-                  v-if="sub.poster_url"
-                  :src="sub.poster_url"
-                  :alt="sub.title"
-                  class="autobgm-poster-sm"
-                  loading="lazy"
-                />
-                <div
-                  v-else
-                  class="autobgm-poster-sm flex items-center justify-center text-[10px] font-semibold text-muted"
-                >
-                  BGM
-                </div>
-                <div class="flex min-w-0 flex-1 flex-col justify-between gap-1">
-                  <p class="truncate text-sm font-semibold" :title="sub.title">{{ sub.title }}</p>
-                  <div class="flex flex-wrap items-center gap-1 text-xs">
-                    <MoeBadge v-if="sub.year" color="default">{{ sub.year }}</MoeBadge>
-                    <MoeBadge color="secondary">
-                      {{ sub.episode_type === 'movie' ? '剧场版' : `S${String(sub.season || 1).padStart(2, '0')}` }}
-                    </MoeBadge>
-                    <MoeBadge v-if="sub.subgroup" color="info">{{ sub.subgroup }}</MoeBadge>
-                    <MoeBadge v-if="sub.start_episode > 0" color="success" variant="flat">
-                      已下至 E{{ sub.start_episode }}
-                    </MoeBadge>
-                    <MoeBadge v-if="sub.bangumi_id" color="primary" variant="flat">
-                      #{{ sub.bangumi_id }}
-                    </MoeBadge>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <p v-else class="text-xs text-muted">本日暂无追番安排</p>
-          </MoeCard>
-        </div>
-      </template>
-
-      <template #anibt>
-        <div class="grid gap-4 pt-4">
-          <div v-if="seasonOptions.length > 0" class="flex flex-wrap items-end justify-between gap-3">
-            <div class="w-48">
-              <MoeSelect
-                :model-value="selectedSeason"
-                label="选择季度"
-                :options="seasonOptions"
-                @update:model-value="handleSeasonChange"
+                {{ node.text }}
+              </span>
+              <span
+                class="block rounded-full transition"
+                :class="
+                  node.isNext
+                    ? 'size-3.5 border-2 border-primary bg-surface ring-4 ring-primary/20'
+                    : node.isAired
+                      ? 'size-2 bg-muted/40'
+                      : 'size-2.5 border border-line bg-surface'
+                "
               />
             </div>
-            <MoeBadge v-if="anibtCatalog?.current_season" color="secondary" variant="flat">
-              当前季度：{{ anibtCatalog.current_season }}
-            </MoeBadge>
           </div>
-
-          <div v-if="loadingAnibt" class="flex justify-center py-12">
-            <MoeSpinner label="正在加载 AniBT 季度新番..." />
-          </div>
-
-          <MoeCard v-else-if="!anibtCatalog || anibtCatalog.by_weekday.length === 0">
-            <MoeEmptyState
-              title="未获取到 AniBT 季度新番"
-              description="请检查 AniBT 接口或代理配置后刷新重试。"
-            />
-          </MoeCard>
-
-          <MoeCard v-else v-for="day in anibtCatalog.by_weekday" :key="day.weekday" padding="md">
-            <div class="mb-3 flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <h3 class="text-base font-semibold">{{ day.label || WEEKDAYS[day.weekday] }}</h3>
-                <MoeBadge v-if="day.weekday === todayWeekday" color="primary">今天</MoeBadge>
-              </div>
-              <MoeBadge color="default" variant="flat">{{ day.animes.length }} 部</MoeBadge>
-            </div>
-
-            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div
-                v-for="item in day.animes"
-                :key="item.bgm_id"
-                class="flex gap-3 rounded-xl border border-line bg-surface p-2.5"
-              >
-                <img
-                  v-if="item.cover"
-                  :src="item.cover"
-                  :alt="item.title"
-                  class="autobgm-poster-sm"
-                  loading="lazy"
-                />
-                <div
-                  v-else
-                  class="autobgm-poster-sm flex items-center justify-center text-[10px] font-semibold text-muted"
-                >
-                  BGM
-                </div>
-                <div class="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
-                  <div class="min-w-0">
-                    <p class="truncate text-sm font-semibold" :title="item.title">
-                      {{ item.title }}
-                    </p>
-                    <div class="mt-1 flex flex-wrap items-center gap-1 text-xs">
-                      <MoeBadge color="primary" variant="flat">#{{ item.bgm_id }}</MoeBadge>
-                      <MoeBadge v-if="item.rating > 0" color="warning" variant="flat">
-                        {{ item.rating.toFixed(1) }}
-                      </MoeBadge>
-                      <MoeBadge v-if="item.episodes > 0" color="default">
-                        {{ item.episodes }} 话
-                      </MoeBadge>
-                      <MoeBadge v-if="item.has_release" color="success" variant="flat">
-                        有资源 ({{ item.rss_release_count }})
-                      </MoeBadge>
-                    </div>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <MoeButton
-                      size="sm"
-                      color="primary"
-                      variant="flat"
-                      @click="emit('openAnibt', item.bgm_id)"
-                    >
-                      <Sparkles class="size-3" />
-                      AniBT 订阅
-                    </MoeButton>
-                    <MoeButton
-                      size="sm"
-                      variant="bordered"
-                      color="default"
-                      @click="emit('searchMikan', item.title)"
-                    >
-                      <Search class="size-3" />
-                      Mikan 搜索
-                    </MoeButton>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </MoeCard>
-        </div>
-      </template>
-
-      <template #seasonal>
-        <div v-if="loadingSeasonal" class="flex justify-center py-12">
-          <MoeSpinner label="正在加载 Bangumi.tv 当季放送表..." />
         </div>
 
-        <MoeCard v-else-if="seasonalDays.length === 0">
-          <MoeEmptyState
-            title="未获取到放送表数据"
-            description="请检查网络或 Bangumi.tv 接口配置后点击刷新重试。"
+        <!-- Next-up spotlight -->
+        <div
+          v-if="nextUpAnime"
+          class="flex shrink-0 items-center gap-3 rounded-xl border border-line bg-surface-raised p-2.5 lg:w-80"
+        >
+          <img
+            v-if="nextUpAnime.cover"
+            :src="nextUpAnime.cover"
+            :alt="nextUpAnime.title"
+            class="h-14 w-10 shrink-0 rounded-md object-cover"
           />
-        </MoeCard>
-
-        <div v-else class="grid gap-4 pt-4">
-          <MoeCard v-for="day in seasonalDays" :key="day.weekday" padding="md">
-            <div class="mb-3 flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <h3 class="text-base font-semibold">{{ day.label || WEEKDAYS[day.weekday] }}</h3>
-                <MoeBadge v-if="day.weekday === todayWeekday" color="primary">今天</MoeBadge>
-              </div>
-              <MoeBadge color="default" variant="flat">{{ day.items.length }} 部</MoeBadge>
-            </div>
-
-            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div
-                v-for="item in day.items"
-                :key="item.id"
-                class="flex gap-3 rounded-xl border border-line bg-surface p-2.5"
-              >
-                <img
-                  v-if="item.poster_url"
-                  :src="item.poster_url"
-                  :alt="displaySubjectTitle(item)"
-                  class="autobgm-poster-sm"
-                  loading="lazy"
-                />
-                <div
-                  v-else
-                  class="autobgm-poster-sm flex items-center justify-center text-[10px] font-semibold text-muted"
-                >
-                  BGM
-                </div>
-                <div class="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
-                  <div class="min-w-0">
-                    <p
-                      class="truncate text-sm font-semibold"
-                      :title="displaySubjectTitle(item)"
-                    >
-                      {{ displaySubjectTitle(item) }}
-                    </p>
-                    <p v-if="item.name_cn && item.name && item.name_cn !== item.name" class="truncate text-xs text-muted">
-                      {{ item.name }}
-                    </p>
-                  </div>
-                  <div class="flex flex-wrap items-center justify-between gap-1.5">
-                    <div class="flex flex-wrap items-center gap-1 text-xs">
-                      <MoeBadge color="primary" variant="flat">#{{ item.id }}</MoeBadge>
-                      <MoeBadge v-if="item.date" color="default">{{ item.date }}</MoeBadge>
-                    </div>
-                    <MoeButton
-                      size="sm"
-                      variant="flat"
-                      color="secondary"
-                      @click="emit('searchMikan', displaySubjectTitle(item))"
-                    >
-                      <Search class="size-3" />
-                      搜索订阅
-                    </MoeButton>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </MoeCard>
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-[11px] font-medium text-primary">
+              下一部 · {{ nextUpAnime.timeText }} · {{ nextUpAnime.countdown }}
+            </p>
+            <p class="truncate text-sm font-semibold" :title="nextUpAnime.title">
+              {{ nextUpAnime.title }}
+            </p>
+            <p class="truncate text-xs text-muted">
+              {{ nextUpAnime.episodes > 0 ? `共 ${nextUpAnime.episodes} 集` : nextUpAnime.format || 'TV动画' }}
+            </p>
+          </div>
+          <MoeButton size="sm" variant="bordered" color="default" @click="emit('openAnibt', nextUpAnime.bgm_id)">
+            <Rss class="size-3.5" />
+            订阅
+          </MoeButton>
         </div>
-      </template>
-    </MoeTabs>
+      </div>
+    </MoeCard>
+
+    <!-- Loading state -->
+    <div v-if="activeLoading" class="flex justify-center py-12">
+      <MoeSpinner label="正在加载放送日程..." />
+    </div>
+
+    <!-- AniBT Poster Wall -->
+    <template v-else-if="mode === 'anibt'">
+      <MoeCard v-if="selectedAnibtItems.length === 0">
+        <MoeEmptyState
+          :title="`${selectedDay.label}暂无放送新番`"
+          description="可切换上方日期或季度查看更多番剧。"
+        />
+      </MoeCard>
+
+      <div
+        v-else
+        class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+      >
+        <div
+          v-for="item in selectedAnibtItems"
+          :key="item.bgm_id"
+          class="group flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-surface transition hover:-translate-y-0.5 hover:border-primary/60"
+          :class="
+            item.state === 'next'
+              ? 'border-primary ring-1 ring-primary/40'
+              : 'border-line'
+          "
+          @click="emit('openAnibt', item.bgm_id)"
+        >
+          <div class="relative aspect-[2/3] w-full overflow-hidden bg-surface-raised">
+            <img
+              v-if="item.cover"
+              :src="item.cover"
+              :alt="item.title"
+              class="size-full object-cover transition duration-300 group-hover:scale-105"
+              loading="lazy"
+            />
+            <div v-else class="flex size-full items-center justify-center text-xs font-semibold text-muted">
+              BGM #{{ item.bgm_id }}
+            </div>
+
+            <span
+              class="absolute left-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums backdrop-blur-sm"
+              :class="
+                item.state === 'next'
+                  ? 'bg-primary text-on-primary'
+                  : 'bg-black/65 text-white'
+              "
+            >
+              {{ item.timeText }}
+            </span>
+
+            <button
+              type="button"
+              class="absolute bottom-2 right-2 flex size-8 items-center justify-center rounded-lg bg-black/65 text-white backdrop-blur-sm transition hover:bg-primary hover:text-on-primary"
+              :aria-label="`订阅 ${item.title}`"
+              @click.stop="emit('openAnibt', item.bgm_id)"
+            >
+              <Rss class="size-4" />
+            </button>
+          </div>
+
+          <div class="flex flex-1 flex-col gap-1 p-2.5">
+            <h3 class="line-clamp-2 text-sm font-semibold leading-snug" :title="item.title">
+              {{ item.title }}
+            </h3>
+            <p v-if="item.japanese_title" class="truncate text-[11px] text-muted" :title="item.japanese_title">
+              {{ item.japanese_title }}
+            </p>
+            <div class="mt-auto flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-muted">
+              <span v-if="item.episodes > 0">第{{ item.episodes }}集</span>
+              <span v-if="item.rating > 0" class="inline-flex items-center gap-0.5 text-warning">
+                <Star class="size-3 fill-current" />
+                {{ item.rating.toFixed(1) }}
+              </span>
+            </div>
+            <p
+              class="text-[11px] font-medium"
+              :class="
+                item.state === 'next'
+                  ? 'text-primary'
+                  : item.has_release
+                    ? 'text-success'
+                    : 'text-muted'
+              "
+            >
+              <template v-if="item.state === 'next'">• 下一部 · {{ item.countdown }}</template>
+              <template v-else-if="item.has_release">• {{ item.rss_release_count }} 条资源</template>
+              <template v-else-if="item.state === 'aired'">• 已播出</template>
+              <template v-else>• 待播出</template>
+            </p>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- My Subscriptions Poster Wall -->
+    <template v-else-if="mode === 'mine'">
+      <MoeCard v-if="selectedMineSubs.length === 0">
+        <MoeEmptyState
+          :title="`${selectedDay.label}暂无追番更新`"
+          description="切换上方日期查看其他日子的追番订阅。"
+        />
+      </MoeCard>
+
+      <div
+        v-else
+        class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+      >
+        <div
+          v-for="sub in selectedMineSubs"
+          :key="sub.id"
+          class="flex flex-col overflow-hidden rounded-xl border border-line bg-surface"
+        >
+          <div class="relative aspect-[2/3] w-full overflow-hidden bg-surface-raised">
+            <img
+              v-if="sub.poster_url"
+              :src="sub.poster_url"
+              :alt="sub.title"
+              class="size-full object-cover"
+              loading="lazy"
+            />
+            <div v-else class="flex size-full items-center justify-center text-xs font-semibold text-muted">
+              BGM
+            </div>
+            <span class="absolute left-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
+              {{ sub.episode_type === 'movie' ? '剧场版' : `S${String(sub.season || 1).padStart(2, '0')}` }}
+            </span>
+          </div>
+          <div class="flex flex-1 flex-col gap-1 p-2.5">
+            <h3 class="line-clamp-2 text-sm font-semibold leading-snug" :title="sub.title">
+              {{ sub.title }}
+            </h3>
+            <div class="mt-auto flex flex-wrap items-center gap-1 pt-1">
+              <MoeBadge v-if="sub.subgroup" color="info" variant="flat">{{ sub.subgroup }}</MoeBadge>
+              <MoeBadge v-if="sub.start_episode > 0" color="success" variant="flat">
+                已下至 E{{ sub.start_episode }}
+              </MoeBadge>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <MoeCard v-if="unscheduledMineSubs.length > 0" padding="md">
+        <div class="mb-3 flex items-center justify-between">
+          <h3 class="text-sm font-semibold">未排期订阅</h3>
+          <MoeBadge color="default" variant="flat">{{ unscheduledMineSubs.length }} 部</MoeBadge>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div
+            v-for="sub in unscheduledMineSubs"
+            :key="sub.id"
+            class="flex items-center gap-3 rounded-xl border border-line bg-surface p-2.5"
+          >
+            <img
+              v-if="sub.poster_url"
+              :src="sub.poster_url"
+              :alt="sub.title"
+              class="autobgm-poster-sm"
+              loading="lazy"
+            />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-semibold">{{ sub.title }}</p>
+              <p class="truncate text-xs text-muted">{{ sub.subgroup || '未指定字幕组' }}</p>
+            </div>
+          </div>
+        </div>
+      </MoeCard>
+    </template>
+
+    <!-- Bangumi.tv Poster Wall -->
+    <template v-else>
+      <MoeCard v-if="selectedBangumiItems.length === 0">
+        <MoeEmptyState
+          :title="`${selectedDay.label}暂无 Bangumi 条目`"
+          description="请检查 Bangumi API 与代理配置后刷新重试。"
+        />
+      </MoeCard>
+
+      <div
+        v-else
+        class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+      >
+        <div
+          v-for="item in selectedBangumiItems"
+          :key="item.id"
+          class="flex flex-col overflow-hidden rounded-xl border border-line bg-surface"
+        >
+          <div class="relative aspect-[2/3] w-full overflow-hidden bg-surface-raised">
+            <img
+              v-if="item.poster_url"
+              :src="item.poster_url"
+              :alt="displaySubjectTitle(item)"
+              class="size-full object-cover"
+              loading="lazy"
+            />
+            <div v-else class="flex size-full items-center justify-center text-xs font-semibold text-muted">
+              #{{ item.id }}
+            </div>
+          </div>
+          <div class="flex flex-1 flex-col gap-1.5 p-2.5">
+            <h3 class="line-clamp-2 text-sm font-semibold leading-snug" :title="displaySubjectTitle(item)">
+              {{ displaySubjectTitle(item) }}
+            </h3>
+            <p v-if="item.date" class="text-[11px] text-muted">{{ item.date }}</p>
+            <div class="mt-auto flex items-center gap-1.5 pt-1">
+              <MoeButton size="sm" color="primary" variant="flat" @click="emit('openAnibt', item.id)">
+                <Rss class="size-3" />
+                AniBT
+              </MoeButton>
+              <MoeButton size="sm" variant="bordered" color="default" @click="emit('searchMikan', displaySubjectTitle(item))">
+                <Search class="size-3" />
+                Mikan
+              </MoeButton>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
   </div>
 </template>

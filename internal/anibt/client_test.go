@@ -121,6 +121,8 @@ func TestGetSeasonAnimeAndProxyFallback(t *testing.T) {
 								"format": "TV",
 								"rating": 6.5,
 								"episodes": 12,
+								"airingAt": 1783339200,
+								"scheduleStatus": "scheduled",
 								"weekday": 1,
 								"weekdayLabel": "周一",
 								"rssReleaseCount": 12,
@@ -148,7 +150,8 @@ func TestGetSeasonAnimeAndProxyFallback(t *testing.T) {
 	if !proxyHit {
 		t.Fatal("expected request to use fallback proxy")
 	}
-	if len(cat.ByWeekday) != 1 || cat.ByWeekday[0].Weekday != 0 || cat.ByWeekday[0].Animes[0].BGMID != 590786 {
+	got := cat.ByWeekday[0].Animes[0]
+	if len(cat.ByWeekday) != 1 || cat.ByWeekday[0].Weekday != 0 || got.BGMID != 590786 || got.AiringAt != 1783339200 || got.ScheduleStatus != "scheduled" {
 		t.Fatalf("unexpected catalog: %+v", cat)
 	}
 }

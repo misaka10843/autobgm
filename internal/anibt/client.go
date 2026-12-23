@@ -63,6 +63,8 @@ type SeasonAnimeItem struct {
 	Format          string  `json:"format"`
 	Rating          float64 `json:"rating"`
 	Episodes        int     `json:"episodes"`
+	AiringAt        int64   `json:"airing_at"`
+	ScheduleStatus  string  `json:"schedule_status"`
 	Weekday         int     `json:"weekday"`
 	WeekdayLabel    string  `json:"weekday_label"`
 	RSSReleaseCount int     `json:"rss_release_count"`
@@ -337,6 +339,8 @@ type apiSeasonCatalogResponse struct {
 				Format          string  `json:"format"`
 				Rating          float64 `json:"rating"`
 				Episodes        int     `json:"episodes"`
+				AiringAt        *int64  `json:"airingAt"`
+				ScheduleStatus  string  `json:"scheduleStatus"`
 				Weekday         int     `json:"weekday"`
 				WeekdayLabel    string  `json:"weekdayLabel"`
 				RSSReleaseCount int     `json:"rssReleaseCount"`
@@ -391,6 +395,10 @@ func (c *Client) GetSeasonAnime(ctx context.Context, season string) (*SeasonCata
 			if a.PremiereDate != nil {
 				premiere = *a.PremiereDate
 			}
+			var airingAt int64
+			if a.AiringAt != nil {
+				airingAt = *a.AiringAt
+			}
 			animes = append(animes, SeasonAnimeItem{
 				BGMID:           a.BGMID,
 				Title:           title,
@@ -399,6 +407,8 @@ func (c *Client) GetSeasonAnime(ctx context.Context, season string) (*SeasonCata
 				Format:          a.Format,
 				Rating:          a.Rating,
 				Episodes:        a.Episodes,
+				AiringAt:        airingAt,
+				ScheduleStatus:  a.ScheduleStatus,
 				Weekday:         wd,
 				WeekdayLabel:    a.WeekdayLabel,
 				RSSReleaseCount: a.RSSReleaseCount,
