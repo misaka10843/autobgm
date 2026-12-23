@@ -489,10 +489,6 @@ func TestSyncAllDirectSavePathAndTempDownloadPath(t *testing.T) {
 	if qbDirect.added[0].SavePath != wantDirect {
 		t.Fatalf("expected SavePath %q, got %q", wantDirect, qbDirect.added[0].SavePath)
 	}
-	nfoPath := filepath.Join(mediaRoot, "16bit的感动 (2023)", "tvshow.nfo")
-	if _, err := os.Stat(nfoPath); err != nil {
-		t.Fatalf("expected tvshow.nfo created at %s: %v", nfoPath, err)
-	}
 
 	// Case 2: DownloadPath configured -> push to temp DownloadPath
 	database2, err := db.Open(ctx, ":memory:")

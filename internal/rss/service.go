@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"github.com/misaka10843/autobgm/internal/config"
 	"github.com/misaka10843/autobgm/internal/db"
 	"github.com/misaka10843/autobgm/internal/model"
-	"github.com/misaka10843/autobgm/internal/nfo"
 	"github.com/misaka10843/autobgm/internal/notifier"
 	"github.com/misaka10843/autobgm/internal/parser"
 	"github.com/misaka10843/autobgm/internal/qbittorrent"
@@ -425,14 +423,6 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 		savePath := strings.TrimSpace(cfg.QBittorrent.DownloadPath)
 		if savePath == "" {
 			savePath = buildDirectSavePath(cfg.QBittorrent.MediaPath, sub, effectiveSeason)
-		}
-		if cfg.QBittorrent.LocalMediaPath != "" && sub.BangumiID > 0 {
-			localAnimeDir := filepath.Join(cfg.QBittorrent.LocalMediaPath, formatAnimeFolder(sub.Title, sub.Year))
-			if created, err := nfo.EnsureTVShowNFO(localAnimeDir, sub.BangumiID); err != nil {
-				slog.Warn("ensure tvshow.nfo on push failed", "title", sub.Title, "err", err)
-			} else if created {
-				_ = s.db.AddActivityLog(ctx, "nfo", sub.Title, fmt.Sprintf("生成 tvshow.nfo (bangumiid=%d)", sub.BangumiID))
-			}
 		}
 
 		opts := qbittorrent.AddOptions{

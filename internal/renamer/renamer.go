@@ -129,12 +129,6 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 
 	animeFolder := formatAnimeFolder(sub.Title, sub.Year)
 	localAnimeDir := filepath.Join(cfg.QBittorrent.LocalMediaPath, animeFolder)
-	if created, err := nfo.EnsureTVShowNFO(localAnimeDir, sub.BangumiID); err != nil {
-		return fmt.Errorf("write tvshow.nfo: %w", err)
-	} else if created {
-		slog.Info("created tvshow.nfo", "title", sub.Title, "dir", localAnimeDir, "bangumi_id", sub.BangumiID)
-		_ = s.db.AddActivityLog(ctx, "nfo", sub.Title, fmt.Sprintf("生成 tvshow.nfo (bangumiid=%d)", sub.BangumiID))
-	}
 
 	targetSeason := sub.Season + sub.SeasonOffset
 	if targetSeason < 0 {
@@ -208,6 +202,13 @@ func (s *Service) processTorrent(ctx context.Context, cfg config.Config, t qbitt
 			return fmt.Errorf("move torrent %s to %s: %w", t.Hash, targetQBDir, err)
 		}
 		s.waitMoveComplete(ctx, t.Hash, cfg.QBittorrent.Category)
+	}
+
+	if created, err := nfo.EnsureTVShowNFO(localAnimeDir, sub.BangumiID); err != nil {
+		return fmt.Errorf("write tvshow.nfo: %w", err)
+	} else if created {
+		slog.Info("created tvshow.nfo", "title", sub.Title, "dir", localAnimeDir, "bangumi_id", sub.BangumiID)
+		_ = s.db.AddActivityLog(ctx, "nfo", sub.Title, fmt.Sprintf("生成 tvshow.nfo (bangumiid=%d)", sub.BangumiID))
 	}
 
 	tmpl, err := compileTemplate(cfg.Rename.Template)
