@@ -44,7 +44,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request) {
-	list, err := s.db.ListSubscriptions(r.Context(), false)
+	showDeleted := r.URL.Query().Get("deleted") == "1" || r.URL.Query().Get("deleted") == "true"
+	var (
+		list []model.Subscription
+		err  error
+	)
+	if showDeleted {
+		list, err = s.db.ListDeletedSubscriptions(r.Context())
+	} else {
+		list, err = s.db.ListSubscriptions(r.Context(), false)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -173,13 +182,45 @@ func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func (s *Server) handleRestoreSubscription(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid subscription id")
+		return
+	}
+	if err := s.db.RestoreSubscription(r.Context(), id); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "subscription not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleEmptySubscriptionTrash(w http.ResponseWriter, r *http.Request) {
+	count, err := s.db.EmptySubscriptionTrash(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"deleted": count})
+}
+
 func (s *Server) handleDeleteSubscription(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid subscription id")
 		return
 	}
-	if err := s.db.DeleteSubscription(r.Context(), id); err != nil {
+	permanent := r.URL.Query().Get("permanent") == "1" || r.URL.Query().Get("permanent") == "true"
+	if permanent {
+		err = s.db.PurgeSubscription(r.Context(), id)
+	} else {
+		err = s.db.DeleteSubscription(r.Context(), id)
+	}
+	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "subscription not found")
 			return

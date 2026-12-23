@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 	enabled INTEGER NOT NULL DEFAULT 1,
 	last_item_at DATETIME,
 	stale_notified_at DATETIME,
+	deleted_at DATETIME,
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -118,6 +119,7 @@ func migrateColumns(ctx context.Context, conn *sql.DB) error {
 			{"air_weekday", `ALTER TABLE subscriptions ADD COLUMN air_weekday INTEGER NOT NULL DEFAULT -1`},
 			{"last_item_at", `ALTER TABLE subscriptions ADD COLUMN last_item_at DATETIME`},
 			{"stale_notified_at", `ALTER TABLE subscriptions ADD COLUMN stale_notified_at DATETIME`},
+			{"deleted_at", `ALTER TABLE subscriptions ADD COLUMN deleted_at DATETIME`},
 		},
 		"torrents": {
 			{"episode_key", `ALTER TABLE torrents ADD COLUMN episode_key TEXT NOT NULL DEFAULT ''`},

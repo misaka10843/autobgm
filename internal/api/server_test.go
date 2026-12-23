@@ -447,3 +447,120 @@ func TestNotificationsEndpoints(t *testing.T) {
 		t.Fatalf("expected empty notifications, got %+v", listResp)
 	}
 }
+
+func TestSubscriptionRecycleBin(t *testing.T) {
+	srv, _, database := newTestServer(t)
+	ctx := context.Background()
+
+	sub := &model.Subscription{
+		Title:      "TrashTest",
+		Year:       "2026",
+		Season:     1,
+		RSSURL:     "https://example.com/rss",
+		AirWeekday: -1,
+		Enabled:    true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertTorrent(ctx, &model.TorrentRecord{
+		GUID:           "trash-t1",
+		SubscriptionID: sub.ID,
+		Title:          "TrashTest - 01",
+		TorrentURL:     "magnet:?xt=urn:btih:dddddddddddddddddddddddddddddddddddddddd",
+		QBHash:         "trashhash",
+		Status:         model.TorrentStatusRenamed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AddNotification(ctx, "warning", "stale", "停更", "msg", sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AddActivityLog(ctx, "rename", sub.Title, "S01E01.mp4"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Soft delete
+	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/subscriptions/%d", sub.ID), nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("soft delete expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Active list empty, deleted list has 1
+	req = httptest.NewRequest(http.MethodGet, "/api/subscriptions", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	var active, deleted []model.Subscription
+	_ = json.Unmarshal(rec.Body.Bytes(), &active)
+	if len(active) != 0 {
+		t.Fatalf("expected 0 active subscriptions, got %d", len(active))
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/subscriptions?deleted=1", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	_ = json.Unmarshal(rec.Body.Bytes(), &deleted)
+	if len(deleted) != 1 || deleted[0].ID != sub.ID || deleted[0].DeletedAt == nil {
+		t.Fatalf("expected 1 deleted subscription, got %+v", deleted)
+	}
+
+	// Restore
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/subscriptions/%d/restore", sub.ID), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("restore expected 200, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/subscriptions", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	_ = json.Unmarshal(rec.Body.Bytes(), &active)
+	if len(active) != 1 || !active[0].Enabled {
+		t.Fatalf("expected restored active subscription, got %+v", active)
+	}
+
+	// Soft delete again then purge permanently
+	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/subscriptions/%d", sub.ID), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/subscriptions/%d?permanent=1", sub.ID), nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("purge expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify cascade deletion of torrents, notifications, logs
+	torrents, _ := database.ListTorrents(ctx, 10)
+	notes, _, _ := database.ListNotifications(ctx, false, 10)
+	logs, _ := database.ListActivityLogs(ctx, 10)
+	if len(torrents) != 0 || len(notes) != 0 || len(logs) != 0 {
+		t.Fatalf("expected all related records purged, got torrents=%d notes=%d logs=%d", len(torrents), len(notes), len(logs))
+	}
+
+	// Empty trash endpoint
+	sub2 := &model.Subscription{
+		Title:      "TrashTest2",
+		Year:       "2026",
+		Season:     1,
+		RSSURL:     "https://example.com/rss2",
+		AirWeekday: -1,
+		Enabled:    true,
+	}
+	if err := database.CreateSubscription(ctx, sub2); err != nil {
+		t.Fatal(err)
+	}
+	_ = database.DeleteSubscription(ctx, sub2.ID)
+	req = httptest.NewRequest(http.MethodDelete, "/api/subscriptions/trash", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("empty trash expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var emptyResp map[string]int64
+	_ = json.Unmarshal(rec.Body.Bytes(), &emptyResp)
+	if emptyResp["deleted"] != 1 {
+		t.Fatalf("expected deleted=1, got %+v", emptyResp)
+	}
+}

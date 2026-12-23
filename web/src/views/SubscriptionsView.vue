@@ -21,6 +21,7 @@ import {
   RefreshCw,
   ExternalLink,
   FolderSearch,
+  RotateCcw,
   Sparkles,
 } from '@lucide/vue'
 import { api } from '../api'
@@ -56,8 +57,11 @@ const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周�
 
 const loading = ref(true)
 const subscriptions = ref<Subscription[]>([])
+const deletedSubscriptions = ref<Subscription[]>([])
+const trashView = ref(false)
 const togglingId = ref<number | null>(null)
 const deletingId = ref<number | null>(null)
+const restoringId = ref<number | null>(null)
 
 // Mikan search dialog
 const mikanDialogOpen = ref(false)
@@ -322,7 +326,12 @@ function resetForm() {
 async function loadSubscriptions() {
   loading.value = true
   try {
-    subscriptions.value = (await api.listSubscriptions()) ?? []
+    const [active, deleted] = await Promise.all([
+      api.listSubscriptions(),
+      api.listDeletedSubscriptions(),
+    ])
+    subscriptions.value = active ?? []
+    deletedSubscriptions.value = deleted ?? []
   } catch (err) {
     toast.error('加载订阅列表失败', errorMessage(err))
   } finally {
@@ -500,16 +509,66 @@ async function toggleEnabled(sub: Subscription, enabled: boolean) {
 }
 
 async function deleteSub(sub: Subscription) {
-  if (!window.confirm(`确定删除订阅「${sub.title}」吗？`)) return
+  if (!window.confirm(`确定将订阅「${sub.title}」移入回收站吗？`)) return
   deletingId.value = sub.id
   try {
-    await api.deleteSubscription(sub.id)
-    toast.success(`已删除「${sub.title}」`)
+    await api.deleteSubscription(sub.id, false)
+    toast.success(`已移入回收站「${sub.title}」`, '可在回收站中恢复或彻底删除')
     await loadSubscriptions()
   } catch (err) {
-    toast.error('删除订阅失败', errorMessage(err))
+    toast.error('移入回收站失败', errorMessage(err))
   } finally {
     deletingId.value = null
+  }
+}
+
+async function restoreSub(sub: Subscription) {
+  restoringId.value = sub.id
+  try {
+    await api.restoreSubscription(sub.id)
+    toast.success(`已恢复订阅「${sub.title}」`)
+    await loadSubscriptions()
+  } catch (err) {
+    toast.error('恢复订阅失败', errorMessage(err))
+  } finally {
+    restoringId.value = null
+  }
+}
+
+async function purgeSub(sub: Subscription) {
+  if (!window.confirm(`确定彻底删除「${sub.title}」吗？\n这将同步清除该订阅关联的种子记录、活动日志与通知，无法恢复。`)) {
+    return
+  }
+  deletingId.value = sub.id
+  try {
+    await api.deleteSubscription(sub.id, true)
+    toast.success(`已彻底删除「${sub.title}」`)
+    await loadSubscriptions()
+  } catch (err) {
+    toast.error('彻底删除失败', errorMessage(err))
+  } finally {
+    deletingId.value = null
+  }
+}
+
+async function emptyTrash() {
+  if (deletedSubscriptions.value.length === 0) return
+  if (
+    !window.confirm(
+      `确定清空回收站（共 ${deletedSubscriptions.value.length} 个订阅）吗？\n这将同步清除所有关联的种子记录、活动日志与通知，无法恢复。`,
+    )
+  ) {
+    return
+  }
+  loading.value = true
+  try {
+    const res = await api.emptySubscriptionTrash()
+    toast.success(`已清空回收站，彻底删除 ${res.deleted} 个订阅`)
+    await loadSubscriptions()
+  } catch (err) {
+    toast.error('清空回收站失败', errorMessage(err))
+  } finally {
+    loading.value = false
   }
 }
 
@@ -694,22 +753,111 @@ onMounted(() => {
 
 <template>
   <div class="grid gap-6">
-    <MoePageHeading title="追番订阅">
+    <MoePageHeading :title="trashView ? '订阅回收站' : '追番订阅'">
       <template #actions>
-        <MoeButton variant="bordered" color="default" :loading="loading" @click="loadSubscriptions">
-          <RefreshCw class="size-4" />
-          刷新
-        </MoeButton>
-        <SiteButton site="anibt" label="AniBT" @click="openAnibtDialog" />
-        <SiteButton site="mikan" label="Mikan" @click="mikanDialogOpen = true" />
-        <MoeButton color="primary" @click="openCreateDialog">
-          <Plus class="size-4" />
-          手动添加
-        </MoeButton>
+        <template v-if="trashView">
+          <MoeButton variant="bordered" color="default" @click="trashView = false">
+            返回订阅列表
+          </MoeButton>
+          <MoeButton
+            variant="flat"
+            color="danger"
+            :disabled="deletedSubscriptions.length === 0"
+            :loading="loading"
+            @click="emptyTrash"
+          >
+            <Trash2 class="size-4" />
+            清空回收站
+          </MoeButton>
+        </template>
+        <template v-else>
+          <MoeButton variant="bordered" color="default" @click="trashView = true">
+            <Trash2 class="size-4" />
+            回收站 ({{ deletedSubscriptions.length }})
+          </MoeButton>
+          <MoeButton variant="bordered" color="default" :loading="loading" @click="loadSubscriptions">
+            <RefreshCw class="size-4" />
+            刷新
+          </MoeButton>
+          <SiteButton site="anibt" label="AniBT" @click="openAnibtDialog" />
+          <SiteButton site="mikan" label="Mikan" @click="mikanDialogOpen = true" />
+          <MoeButton color="primary" @click="openCreateDialog">
+            <Plus class="size-4" />
+            手动添加
+          </MoeButton>
+        </template>
       </template>
     </MoePageHeading>
 
-    <MoeCard v-if="!loading && subscriptions.length === 0">
+    <template v-if="trashView">
+      <MoeCard v-if="!loading && deletedSubscriptions.length === 0">
+        <MoeEmptyState
+          title="回收站为空"
+          description="已删除的订阅会暂存在这里，支持恢复或彻底删除关联记录。"
+          icon="inbox"
+        />
+      </MoeCard>
+
+      <div v-else class="grid gap-4 md:grid-cols-2">
+        <MoeCard v-for="sub in deletedSubscriptions" :key="sub.id" padding="md">
+          <div class="flex gap-4">
+            <img
+              v-if="sub.poster_url"
+              :src="sub.poster_url"
+              :alt="sub.title"
+              class="autobgm-poster opacity-75"
+              loading="lazy"
+            />
+            <div
+              v-else
+              class="autobgm-poster flex items-center justify-center text-xs font-semibold text-muted opacity-75"
+            >
+              BGM
+            </div>
+
+            <div class="flex min-w-0 flex-1 flex-col justify-between gap-3">
+              <div class="grid gap-1.5">
+                <div class="flex items-start justify-between gap-2">
+                  <h3 class="truncate text-base font-semibold" :title="sub.title">{{ sub.title }}</h3>
+                  <MoeBadge color="default" variant="flat">已删除</MoeBadge>
+                </div>
+                <p v-if="sub.deleted_at" class="text-xs text-muted">
+                  删除时间：{{ formatTime(sub.deleted_at) }}
+                </p>
+                <p class="truncate text-xs text-muted autobgm-mono" :title="sub.rss_url">
+                  {{ sub.rss_url }}
+                </p>
+              </div>
+
+              <div class="flex items-center justify-end gap-2 border-t border-line pt-2.5">
+                <MoeButton
+                  size="sm"
+                  variant="flat"
+                  color="primary"
+                  :loading="restoringId === sub.id"
+                  @click="restoreSub(sub)"
+                >
+                  <RotateCcw class="size-3.5" />
+                  恢复
+                </MoeButton>
+                <MoeButton
+                  size="sm"
+                  variant="flat"
+                  color="danger"
+                  :loading="deletingId === sub.id"
+                  @click="purgeSub(sub)"
+                >
+                  <Trash2 class="size-3.5" />
+                  彻底删除
+                </MoeButton>
+              </div>
+            </div>
+          </div>
+        </MoeCard>
+      </div>
+    </template>
+
+    <MoeCard v-else-if="!loading && subscriptions.length === 0">
       <MoeEmptyState title="暂无订阅">
         <SiteButton site="anibt" label="AniBT" @click="openAnibtDialog" />
         <SiteButton site="mikan" label="Mikan" @click="mikanDialogOpen = true" />

@@ -74,13 +74,16 @@ func (d *DB) UpdateSubscription(ctx context.Context, sub *model.Subscription) er
 }
 
 func (d *DB) DeleteSubscription(ctx context.Context, id int64) error {
-	res, err := d.sql.ExecContext(ctx, `DELETE FROM subscriptions WHERE id=?`, id)
+	now := time.Now().UTC()
+	res, err := d.sql.ExecContext(ctx, `
+		UPDATE subscriptions SET enabled=0, deleted_at=?, updated_at=?
+		WHERE id=? AND deleted_at IS NULL`, now, now, id)
 	if err != nil {
-		return fmt.Errorf("delete subscription %d: %w", id, err)
+		return fmt.Errorf("soft delete subscription %d: %w", id, err)
 	}
 	rows, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("delete subscription rows affected: %w", err)
+		return fmt.Errorf("soft delete subscription rows affected: %w", err)
 	}
 	if rows == 0 {
 		return ErrNotFound
@@ -88,12 +91,114 @@ func (d *DB) DeleteSubscription(ctx context.Context, id int64) error {
 	return nil
 }
 
+func (d *DB) RestoreSubscription(ctx context.Context, id int64) error {
+	now := time.Now().UTC()
+	res, err := d.sql.ExecContext(ctx, `
+		UPDATE subscriptions SET deleted_at=NULL, enabled=1, updated_at=?
+		WHERE id=? AND deleted_at IS NOT NULL`, now, id)
+	if err != nil {
+		return fmt.Errorf("restore subscription %d: %w", id, err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("restore subscription rows affected: %w", err)
+	}
+	if rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (d *DB) PurgeSubscription(ctx context.Context, id int64) error {
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin purge tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var title string
+	if err := tx.QueryRowContext(ctx, `SELECT title FROM subscriptions WHERE id=?`, id).Scan(&title); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("lookup subscription %d: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE subscription_id=?`, id); err != nil {
+		return fmt.Errorf("delete notifications for %d: %w", id, err)
+	}
+	if title != "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM activity_logs WHERE anime_title=?`, title); err != nil {
+			return fmt.Errorf("delete activity logs for %d: %w", id, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM torrents WHERE subscription_id=?`, id); err != nil {
+		return fmt.Errorf("delete torrents for %d: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM subscriptions WHERE id=?`, id); err != nil {
+		return fmt.Errorf("delete subscription %d: %w", id, err)
+	}
+	return tx.Commit()
+}
+
+func (d *DB) EmptySubscriptionTrash(ctx context.Context) (int64, error) {
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin empty trash tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx, `SELECT id, title FROM subscriptions WHERE deleted_at IS NOT NULL`)
+	if err != nil {
+		return 0, fmt.Errorf("list trashed subscriptions: %w", err)
+	}
+	type target struct {
+		id    int64
+		title string
+	}
+	var targets []target
+	for rows.Next() {
+		var t target
+		if err := rows.Scan(&t.id, &t.title); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		targets = append(targets, t)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	for _, t := range targets {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE subscription_id=?`, t.id); err != nil {
+			return 0, err
+		}
+		if t.title != "" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM activity_logs WHERE anime_title=?`, t.title); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM torrents WHERE subscription_id=?`, t.id); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM subscriptions WHERE id=?`, t.id); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int64(len(targets)), nil
+}
+
 func (d *DB) GetSubscription(ctx context.Context, id int64) (*model.Subscription, error) {
 	row := d.sql.QueryRowContext(ctx, `
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
 			start_episode, skip_existing, air_weekday,
-			episode_type, poster_url, enabled, last_item_at, stale_notified_at, created_at, updated_at
+			episode_type, poster_url, enabled, last_item_at, stale_notified_at, deleted_at, created_at, updated_at
 		FROM subscriptions WHERE id=?`, id)
 	sub, err := scanSubscription(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -107,15 +212,38 @@ func (d *DB) ListSubscriptions(ctx context.Context, enabledOnly bool) ([]model.S
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
 			start_episode, skip_existing, air_weekday,
-			episode_type, poster_url, enabled, last_item_at, stale_notified_at, created_at, updated_at
-		FROM subscriptions`
+			episode_type, poster_url, enabled, last_item_at, stale_notified_at, deleted_at, created_at, updated_at
+		FROM subscriptions WHERE deleted_at IS NULL`
 	if enabledOnly {
-		query += ` WHERE enabled=1`
+		query += ` AND enabled=1`
 	}
 	query += ` ORDER BY id DESC`
 	rows, err := d.sql.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list subscriptions: %w", err)
+	}
+	defer rows.Close()
+
+	var list []model.Subscription
+	for rows.Next() {
+		sub, err := scanSubscription(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, *sub)
+	}
+	return list, rows.Err()
+}
+
+func (d *DB) ListDeletedSubscriptions(ctx context.Context) ([]model.Subscription, error) {
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
+			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
+			start_episode, skip_existing, air_weekday,
+			episode_type, poster_url, enabled, last_item_at, stale_notified_at, deleted_at, created_at, updated_at
+		FROM subscriptions WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list deleted subscriptions: %w", err)
 	}
 	defer rows.Close()
 
@@ -435,12 +563,12 @@ func scanSubscription(s scanner) (*model.Subscription, error) {
 	var sub model.Subscription
 	var epType string
 	var skipExisting, enabled int
-	var lastItemAt, staleNotifiedAt sql.NullTime
+	var lastItemAt, staleNotifiedAt, deletedAt sql.NullTime
 	if err := s.Scan(
 		&sub.ID, &sub.Title, &sub.Year, &sub.Season, &sub.BangumiID, &sub.MikanID, &sub.RSSURL, &sub.Subgroup,
 		&sub.FilterRegex, &sub.ExcludeRegex, &sub.RenameRegex, &sub.EpisodeOffset, &sub.SeasonOffset,
 		&sub.StartEpisode, &skipExisting, &sub.AirWeekday,
-		&epType, &sub.PosterURL, &enabled, &lastItemAt, &staleNotifiedAt, &sub.CreatedAt, &sub.UpdatedAt,
+		&epType, &sub.PosterURL, &enabled, &lastItemAt, &staleNotifiedAt, &deletedAt, &sub.CreatedAt, &sub.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -454,6 +582,10 @@ func scanSubscription(s scanner) (*model.Subscription, error) {
 	if staleNotifiedAt.Valid {
 		t := staleNotifiedAt.Time.UTC()
 		sub.StaleNotifiedAt = &t
+	}
+	if deletedAt.Valid {
+		t := deletedAt.Time.UTC()
+		sub.DeletedAt = &t
 	}
 	return &sub, nil
 }

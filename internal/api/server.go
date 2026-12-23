@@ -64,6 +64,8 @@ func NewServer(
 	mux.HandleFunc("POST /api/subscriptions/resolve", s.handleResolveSubscription)
 	mux.HandleFunc("POST /api/subscriptions/scan-local", s.handleScanLocalEpisodes)
 	mux.HandleFunc("PUT /api/subscriptions/{id}", s.handleUpdateSubscription)
+	mux.HandleFunc("POST /api/subscriptions/{id}/restore", s.handleRestoreSubscription)
+	mux.HandleFunc("DELETE /api/subscriptions/trash", s.handleEmptySubscriptionTrash)
 	mux.HandleFunc("DELETE /api/subscriptions/{id}", s.handleDeleteSubscription)
 
 	mux.HandleFunc("POST /api/rss/preview", s.handlePreviewRSS)

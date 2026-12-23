@@ -57,6 +57,7 @@ export const api = {
   getHealth: () => request<HealthResponse>('/api/health'),
 
   listSubscriptions: () => request<Subscription[]>('/api/subscriptions'),
+  listDeletedSubscriptions: () => request<Subscription[]>('/api/subscriptions?deleted=1'),
   createSubscription: (payload: SubscriptionPayload) =>
     request<Subscription>('/api/subscriptions', {
       method: 'POST',
@@ -67,8 +68,16 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-  deleteSubscription: (id: number) =>
-    request<{ ok: boolean }>(`/api/subscriptions/${id}`, {
+  deleteSubscription: (id: number, permanent = false) =>
+    request<{ ok: boolean }>(`/api/subscriptions/${id}${permanent ? '?permanent=1' : ''}`, {
+      method: 'DELETE',
+    }),
+  restoreSubscription: (id: number) =>
+    request<{ ok: boolean }>(`/api/subscriptions/${id}/restore`, {
+      method: 'POST',
+    }),
+  emptySubscriptionTrash: () =>
+    request<{ deleted: number }>('/api/subscriptions/trash', {
       method: 'DELETE',
     }),
 

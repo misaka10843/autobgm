@@ -41,6 +41,7 @@ type Subscription struct {
 	Enabled         bool        `json:"enabled"`
 	LastItemAt      *time.Time  `json:"last_item_at"`
 	StaleNotifiedAt *time.Time  `json:"stale_notified_at"`
+	DeletedAt       *time.Time  `json:"deleted_at"`
 	CreatedAt       time.Time   `json:"created_at"`
 	UpdatedAt       time.Time   `json:"updated_at"`
 }

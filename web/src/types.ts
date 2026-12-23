@@ -32,13 +32,14 @@ export interface Subscription {
   enabled: boolean
   last_item_at?: string | null
   stale_notified_at?: string | null
+  deleted_at?: string | null
   created_at?: string
   updated_at?: string
 }
 
 export type SubscriptionPayload = Omit<
   Subscription,
-  'id' | 'last_item_at' | 'stale_notified_at' | 'created_at' | 'updated_at'
+  'id' | 'last_item_at' | 'stale_notified_at' | 'deleted_at' | 'created_at' | 'updated_at'
 > & {
   id?: number
 }
