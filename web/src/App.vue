@@ -29,6 +29,7 @@ const themeMode = ref<'light' | 'dark' | 'system'>(loadInitialTheme())
 const sidebarCollapsed = ref(false)
 const activeView = ref<ViewId>(readHashView())
 const pendingMikanQuery = ref('')
+const pendingAnibtBgmId = ref(0)
 
 const { toasts, dismiss } = useToast()
 
@@ -75,6 +76,12 @@ const sidebarGroups = computed<MoeNavGroup[]>(() => [
 
 function handleSearchMikanFromCalendar(title: string) {
   pendingMikanQuery.value = title
+  activeView.value = 'subscriptions'
+  window.location.hash = '#/subscriptions'
+}
+
+function handleOpenAnibtFromCalendar(bgmId: number) {
+  pendingAnibtBgmId.value = bgmId
   activeView.value = 'subscriptions'
   window.location.hash = '#/subscriptions'
 }
@@ -162,11 +169,14 @@ onUnmounted(() => {
         <SubscriptionsView
           v-else-if="activeView === 'subscriptions'"
           :initial-mikan-query="pendingMikanQuery"
+          :initial-anibt-bgm-id="pendingAnibtBgmId"
           @consumed-mikan-query="pendingMikanQuery = ''"
+          @consumed-anibt-bgm-id="pendingAnibtBgmId = 0"
         />
         <CalendarView
           v-else-if="activeView === 'calendar'"
           @search-mikan="handleSearchMikanFromCalendar"
+          @open-anibt="handleOpenAnibtFromCalendar"
         />
         <HistoryLogsView v-else-if="activeView === 'history'" />
         <LibraryRenamerView v-else-if="activeView === 'library'" />

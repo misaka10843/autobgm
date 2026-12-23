@@ -47,6 +47,10 @@ const config = ref<Config>({
     hosts: ['https://mikanani.me', 'https://mikanime.tv'],
     proxy: '',
   },
+  anibt: {
+    base_url: 'https://anibt.net',
+    proxy: '',
+  },
   bangumi: {
     base_url: 'https://api.bgm.tv',
     access_token: '',
@@ -142,6 +146,7 @@ async function loadConfig() {
       qbittorrent: { ...config.value.qbittorrent, ...data.qbittorrent },
       rename: { ...config.value.rename, ...data.rename },
       mikan: { ...config.value.mikan, ...data.mikan, hosts: data.mikan?.hosts ?? [] },
+      anibt: { ...config.value.anibt, ...data.anibt },
       bangumi: { ...config.value.bangumi, ...data.bangumi },
       scheduler: { ...config.value.scheduler, ...data.scheduler },
       notifier: {
@@ -351,6 +356,23 @@ onMounted(loadConfig)
               description="提供后可提升 API 速率限制并访问 NSFW 条目"
             />
           </div>
+        </div>
+      </MoeCard>
+
+      <!-- AniBT Open API -->
+      <MoeCard title="AniBT Open API" description="配置 AniBT 开放 API 地址与可选代理" layout="form">
+        <div class="grid gap-4 md:grid-cols-2">
+          <MoeInput
+            v-model="config.anibt.base_url"
+            label="AniBT API 地址"
+            placeholder="https://anibt.net"
+          />
+          <MoeInput
+            v-model="config.anibt.proxy"
+            label="AniBT 代理（可选）"
+            placeholder="留空则复用 Mikan 代理"
+            description="留空则复用 Mikan 代理"
+          />
         </div>
       </MoeCard>
 

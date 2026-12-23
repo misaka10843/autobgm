@@ -26,6 +26,9 @@ import {
 import { api } from '../api'
 import { useToast } from '../composables/useToast'
 import type {
+  AniBTAnimeGroups,
+  AniBTGroupInfo,
+  AniBTSearchItem,
   BangumiSubject,
   EpisodeType,
   LocalEpisodeScan,
@@ -38,10 +41,12 @@ import { errorMessage } from '../utils/format'
 
 const props = defineProps<{
   initialMikanQuery?: string
+  initialAnibtBgmId?: number
 }>()
 
 const emit = defineEmits<{
   consumedMikanQuery: []
+  consumedAnibtBgmId: []
 }>()
 
 const toast = useToast()
@@ -58,6 +63,30 @@ const mikanDialogOpen = ref(false)
 const mikanQuery = ref('')
 const mikanSearching = ref(false)
 const mikanResults = ref<MikanSearchItem[]>([])
+
+// AniBT search & subgroup dialog
+const anibtDialogOpen = ref(false)
+const anibtQuery = ref('')
+const anibtSearching = ref(false)
+const anibtResults = ref<AniBTSearchItem[]>([])
+const anibtLoadingGroups = ref(false)
+const anibtSelectedAnime = ref<AniBTSearchItem | null>(null)
+const anibtGroups = ref<AniBTAnimeGroups | null>(null)
+const anibtResolution = ref('')
+const anibtFormat = ref('')
+
+const anibtResolutionOptions: MoeOption[] = [
+  { value: '', label: '全部分辨率' },
+  { value: '2160p', label: '2160p' },
+  { value: '1080p', label: '1080p' },
+  { value: '720p', label: '720p' },
+]
+
+const anibtFormatOptions: MoeOption[] = [
+  { value: '', label: '全部格式' },
+  { value: 'MKV', label: 'MKV' },
+  { value: 'MP4', label: 'MP4' },
+]
 
 // Manual / Edit dialog
 const editDialogOpen = ref(false)
@@ -555,6 +584,79 @@ function applyBangumiSubject(subject: BangumiSubject) {
   void scanLocal()
 }
 
+function openAnibtDialog() {
+  anibtSelectedAnime.value = null
+  anibtGroups.value = null
+  anibtDialogOpen.value = true
+}
+
+async function runAnibtSearch() {
+  const q = anibtQuery.value.trim()
+  if (!q) return
+  anibtSearching.value = true
+  anibtSelectedAnime.value = null
+  anibtGroups.value = null
+  try {
+    anibtResults.value = (await api.searchAniBT(q, 10)) ?? []
+    if (anibtResults.value.length === 0) {
+      toast.info('未在 AniBT 找到匹配的番剧')
+    }
+  } catch (err) {
+    toast.error('搜索 AniBT 失败', errorMessage(err))
+  } finally {
+    anibtSearching.value = false
+  }
+}
+
+async function selectAnibtAnime(item: AniBTSearchItem | number) {
+  const bgmId = typeof item === 'number' ? item : item.bgm_id
+  anibtSelectedAnime.value = typeof item === 'number' ? null : item
+  anibtLoadingGroups.value = true
+  anibtGroups.value = null
+  try {
+    anibtGroups.value = await api.getAniBTGroups(bgmId)
+    if (anibtGroups.value.groups.length === 0) {
+      toast.info('该番剧在 AniBT 暂无活跃字幕组')
+    }
+  } catch (err) {
+    toast.error('获取 AniBT 字幕组失败', errorMessage(err))
+  } finally {
+    anibtLoadingGroups.value = false
+  }
+}
+
+function subscribeAnibtGroup(group: AniBTGroupInfo) {
+  const info = anibtGroups.value
+  const anime = anibtSelectedAnime.value
+  if (!info) return
+
+  let rssUrl = group.rss_url
+  const params = new URLSearchParams()
+  if (anibtResolution.value) params.set('resolution', anibtResolution.value)
+  if (anibtFormat.value) params.set('format', anibtFormat.value)
+  const extra = params.toString()
+  if (extra) {
+    rssUrl += (rssUrl.includes('?') ? '&' : '?') + extra
+  }
+
+  anibtDialogOpen.value = false
+  resetForm()
+  form.title = info.title || anime?.name_cn || anime?.name || ''
+  form.year = anime?.year || ''
+  form.bangumi_id = info.bgm_id
+  form.subgroup = group.name
+  form.poster_url = anime?.image || ''
+  form.episode_offset = info.suggested_episode_offset || 0
+  form.rss_url = rssUrl
+  form.skip_existing = true
+  form.air_weekday = -1
+  editDialogOpen.value = true
+
+  void resolveMetadata(true)
+  void loadRSSPreview()
+  void scanLocal()
+}
+
 function handleIncomingMikanQuery(query?: string) {
   const q = query?.trim()
   if (!q) return
@@ -564,14 +666,28 @@ function handleIncomingMikanQuery(query?: string) {
   void runMikanSearch()
 }
 
+function handleIncomingAnibtBgmId(bgmId?: number) {
+  if (!bgmId || bgmId <= 0) return
+  anibtDialogOpen.value = true
+  anibtResults.value = []
+  emit('consumedAnibtBgmId')
+  void selectAnibtAnime(bgmId)
+}
+
 watch(
   () => props.initialMikanQuery,
   (val) => handleIncomingMikanQuery(val),
 )
 
+watch(
+  () => props.initialAnibtBgmId,
+  (val) => handleIncomingAnibtBgmId(val),
+)
+
 onMounted(() => {
   void loadSubscriptions()
   handleIncomingMikanQuery(props.initialMikanQuery)
+  handleIncomingAnibtBgmId(props.initialAnibtBgmId)
 })
 </script>
 
@@ -585,6 +701,10 @@ onMounted(() => {
         <MoeButton variant="bordered" color="default" :loading="loading" @click="loadSubscriptions">
           <RefreshCw class="size-4" />
           刷新
+        </MoeButton>
+        <MoeButton variant="flat" color="primary" @click="openAnibtDialog">
+          <Sparkles class="size-4" />
+          从 AniBT 添加
         </MoeButton>
         <MoeButton variant="flat" color="secondary" @click="mikanDialogOpen = true">
           <Search class="size-4" />
@@ -602,7 +722,11 @@ onMounted(() => {
         title="还没有任何追番订阅"
         description="点击「搜索添加 (Mikan)」快速搜索当季新番，或手动填写 RSS 订阅地址。"
       >
-        <MoeButton color="primary" @click="mikanDialogOpen = true">
+        <MoeButton color="primary" @click="openAnibtDialog">
+          <Sparkles class="size-4" />
+          从 AniBT 添加
+        </MoeButton>
+        <MoeButton variant="flat" color="secondary" @click="mikanDialogOpen = true">
           <Search class="size-4" />
           从 Mikan 搜索添加
         </MoeButton>
@@ -691,6 +815,138 @@ onMounted(() => {
         </div>
       </MoeCard>
     </div>
+
+    <!-- AniBT Search & Subgroup Dialog -->
+    <MoeDialog
+      v-model:open="anibtDialogOpen"
+      title="从 AniBT 添加订阅"
+      description="通过 AniBT Open API 搜索番剧、查看字幕组已发布集数并自动识别系列集数偏移。"
+      close-label="关闭"
+      :show-close-action="false"
+      size="lg"
+    >
+      <form class="flex items-end gap-2" @submit.prevent="runAnibtSearch">
+        <div class="min-w-0 flex-1">
+          <MoeInput
+            v-model="anibtQuery"
+            label="番剧名称或 Bangumi ID"
+            placeholder="例如：药屋少女、568244..."
+            type="search"
+          />
+        </div>
+        <MoeButton type="submit" color="primary" :loading="anibtSearching">
+          <Search class="size-4" />
+          搜索
+        </MoeButton>
+      </form>
+
+      <div v-if="anibtLoadingGroups" class="py-6 text-center text-sm text-muted">
+        正在获取 AniBT 字幕组列表...
+      </div>
+
+      <div v-else-if="anibtGroups" class="grid gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <h4 class="text-sm font-semibold">{{ anibtGroups.title }}</h4>
+            <MoeBadge color="primary" variant="flat">BGM #{{ anibtGroups.bgm_id }}</MoeBadge>
+            <MoeBadge v-if="anibtGroups.suggested_episode_offset !== 0" color="warning" variant="flat">
+              检测到系列集数偏移: {{ anibtGroups.suggested_episode_offset }}
+            </MoeBadge>
+          </div>
+          <MoeButton
+            v-if="anibtResults.length > 0"
+            size="sm"
+            variant="light"
+            color="default"
+            @click="anibtGroups = null"
+          >
+            返回搜索结果
+          </MoeButton>
+        </div>
+
+        <div class="grid gap-3 sm:grid-cols-2">
+          <MoeSelect
+            v-model="anibtResolution"
+            label="服务端分辨率筛选"
+            :options="anibtResolutionOptions"
+          />
+          <MoeSelect
+            v-model="anibtFormat"
+            label="服务端封装格式筛选"
+            :options="anibtFormatOptions"
+          />
+        </div>
+
+        <div v-if="anibtGroups.groups.length > 0" class="grid max-h-[45vh] gap-2 overflow-y-auto pr-1">
+          <div
+            v-for="group in anibtGroups.groups"
+            :key="group.group_id || group.slug"
+            class="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <p class="truncate text-sm font-semibold">{{ group.name }}</p>
+                <MoeBadge color="info" variant="flat">已发布 {{ group.published_episodes.length }} 集</MoeBadge>
+                <MoeBadge color="default" variant="flat">共 {{ group.total_releases }} 条</MoeBadge>
+              </div>
+              <p class="mt-1 truncate text-xs text-muted autobgm-mono" :title="group.rss_url">
+                {{ group.rss_url }}
+              </p>
+            </div>
+            <MoeButton size="sm" color="primary" @click="subscribeAnibtGroup(group)">
+              订阅
+            </MoeButton>
+          </div>
+        </div>
+        <MoeEmptyState
+          v-else
+          title="暂无活跃字幕组"
+          description="AniBT 上当前没有收录该番剧的可用字幕组 RSS。"
+        />
+      </div>
+
+      <div v-else-if="anibtResults.length > 0" class="grid max-h-[55vh] gap-2.5 overflow-y-auto pr-1">
+        <button
+          v-for="item in anibtResults"
+          :key="item.bgm_id"
+          type="button"
+          class="flex items-center gap-3 rounded-xl border border-line bg-surface p-3 text-left transition hover:border-primary"
+          @click="selectAnibtAnime(item)"
+        >
+          <img
+            v-if="item.image"
+            :src="item.image"
+            :alt="item.name_cn || item.name"
+            class="autobgm-poster-sm"
+            loading="lazy"
+          />
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-semibold">{{ item.name_cn || item.name }}</p>
+            <p v-if="item.name_cn && item.name" class="truncate text-xs text-muted">{{ item.name }}</p>
+            <div class="mt-1 flex flex-wrap items-center gap-1.5">
+              <MoeBadge color="primary" variant="flat">BGM #{{ item.bgm_id }}</MoeBadge>
+              <MoeBadge v-if="item.year" color="default">{{ item.year }}</MoeBadge>
+              <MoeBadge v-if="item.total_episodes > 0" color="secondary">{{ item.total_episodes }} 话</MoeBadge>
+              <MoeBadge v-if="item.rating > 0" color="warning" variant="flat">{{ item.rating.toFixed(1) }}</MoeBadge>
+            </div>
+          </div>
+          <MoeBadge color="primary">选择字幕组</MoeBadge>
+        </button>
+      </div>
+
+      <MoeEmptyState
+        v-else-if="!anibtSearching"
+        title="搜索 AniBT 番剧"
+        description="支持中文、日文、罗马音或纯数字 Bangumi ID。"
+        icon="search"
+      />
+
+      <template #footer="{ close }">
+        <div class="flex justify-end">
+          <MoeButton variant="bordered" color="default" @click="close">关闭</MoeButton>
+        </div>
+      </template>
+    </MoeDialog>
 
     <!-- Mikan Search Dialog -->
     <MoeDialog

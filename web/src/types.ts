@@ -156,8 +156,75 @@ export interface RenameConfig {
   include_subtitles: boolean
 }
 
+export interface AniBTSearchItem {
+  bgm_id: number
+  name: string
+  name_cn: string
+  date: string
+  year: string
+  image: string
+  rating: number
+  total_episodes: number
+  season_year: number
+}
+
+export interface AniBTGroupInfo {
+  group_id: string
+  slug: string
+  name: string
+  status: string
+  total_releases: number
+  published_episodes: number[]
+  progress_episodes: number[]
+  rss_url: string
+}
+
+export interface AniBTAnimeGroups {
+  bgm_id: number
+  title: string
+  japanese_title: string
+  series_number_map: { series_from: number; series_to: number; episode_from: number }[]
+  suggested_episode_offset: number
+  groups: AniBTGroupInfo[]
+}
+
+export interface AniBTSeasonAnimeItem {
+  bgm_id: number
+  title: string
+  japanese_title: string
+  cover: string
+  format: string
+  rating: number
+  episodes: number
+  weekday: number
+  weekday_label: string
+  rss_release_count: number
+  has_release: boolean
+  season_year: number
+  season_label: string
+  premiere_date: string
+}
+
+export interface AniBTSeasonWeekday {
+  weekday: number
+  label: string
+  animes: AniBTSeasonAnimeItem[]
+}
+
+export interface AniBTSeasonCatalog {
+  current_season: string
+  requested_season: string
+  available_seasons: string[]
+  by_weekday: AniBTSeasonWeekday[]
+}
+
 export interface MikanConfig {
   hosts: string[]
+  proxy: string
+}
+
+export interface AniBTConfig {
+  base_url: string
   proxy: string
 }
 
@@ -186,6 +253,7 @@ export interface Config {
   qbittorrent: QBittorrentConfig
   rename: RenameConfig
   mikan: MikanConfig
+  anibt: AniBTConfig
   bangumi: BangumiConfig
   scheduler: SchedulerConfig
   notifier: NotifierConfig

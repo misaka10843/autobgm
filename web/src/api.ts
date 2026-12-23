@@ -1,5 +1,8 @@
 import type {
   ActivityLog,
+  AniBTAnimeGroups,
+  AniBTSearchItem,
+  AniBTSeasonCatalog,
   BangumiSubject,
   CalendarDay,
   Config,
@@ -68,6 +71,18 @@ export const api = {
 
   searchMikan: (query: string) =>
     request<MikanSearchItem[]>(`/api/mikan/search?q=${encodeURIComponent(query)}`),
+  searchAniBT: (query: string, limit = 10) =>
+    request<AniBTSearchItem[]>(
+      `/api/anibt/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+    ),
+  getAniBTGroups: (bgmId: number) =>
+    request<AniBTAnimeGroups>(`/api/anibt/groups?bgm_id=${bgmId}`),
+  getAniBTSeasons: (season?: string) =>
+    request<AniBTSeasonCatalog>(
+      season
+        ? `/api/anibt/seasons?season=${encodeURIComponent(season)}`
+        : '/api/anibt/seasons',
+    ),
   searchBangumi: (query: string) =>
     request<BangumiSubject[]>(`/api/bangumi/search?q=${encodeURIComponent(query)}`),
   getBangumiCalendar: () => request<CalendarDay[]>('/api/bangumi/calendar'),
