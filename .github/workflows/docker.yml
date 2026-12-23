@@ -4,8 +4,32 @@ on:
   push:
     branches: [main, master]
     tags: ["v*"]
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "web/**"
+      - "configs/config.example.yaml"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/docker.yml"
   pull_request:
     branches: [main, master]
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "web/**"
+      - "configs/config.example.yaml"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/docker.yml"
   workflow_dispatch:
 
 jobs:
