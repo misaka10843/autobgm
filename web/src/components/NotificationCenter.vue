@@ -7,6 +7,10 @@ import { useToast } from '../composables/useToast'
 import type { NotificationItem } from '../types'
 import { errorMessage, formatTime } from '../utils/format'
 
+const props = withDefaults(defineProps<{ compact?: boolean }>(), {
+  compact: false,
+})
+
 const emit = defineEmits<{
   'navigate-subscriptions': []
 }>()
@@ -149,8 +153,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="relative inline-flex">
+  <div class="relative inline-flex" :class="props.compact ? '' : 'w-full'">
     <MoeButton
+      v-if="props.compact"
       icon-only
       variant="light"
       color="default"
@@ -159,8 +164,24 @@ onUnmounted(() => {
     >
       <Bell class="size-4" />
     </MoeButton>
+    <MoeButton
+      v-else
+      variant="light"
+      color="default"
+      class="w-full justify-start"
+      @click="openCenter"
+    >
+      <Bell class="size-4 shrink-0" />
+      <span class="truncate">通知中心</span>
+      <span
+        v-if="badgeText"
+        class="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5 text-[11px] font-semibold leading-none text-white"
+      >
+        {{ badgeText }}
+      </span>
+    </MoeButton>
     <span
-      v-if="badgeText"
+      v-if="props.compact && badgeText"
       class="pointer-events-none absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold leading-none text-white"
     >
       {{ badgeText }}
@@ -175,7 +196,7 @@ onUnmounted(() => {
     size="lg"
   >
     <div class="grid gap-3">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-divider pb-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
         <div class="flex items-center gap-1.5">
           <MoeButton
             size="sm"
@@ -225,7 +246,7 @@ onUnmounted(() => {
         <div
           v-for="item in items"
           :key="item.id"
-          class="flex items-start gap-3 rounded-lg border border-divider p-3 transition-colors"
+          class="flex items-start gap-3 rounded-lg border border-line p-3 transition-colors"
           :class="item.read ? 'opacity-70' : 'bg-surface-raised'"
         >
           <span

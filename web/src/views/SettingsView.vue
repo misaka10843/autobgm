@@ -505,20 +505,16 @@ onUnmounted(() => {
               placeholder="*/15 * * * *"
             />
             <div class="flex flex-wrap items-center gap-1.5">
-              <button
+              <MoeButton
                 v-for="preset in rssCronPresets"
                 :key="preset.value"
-                type="button"
-                class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
-                :class="
-                  config.scheduler.rss_cron.trim() === preset.value
-                    ? 'border-primary bg-primary/10 text-primary font-medium'
-                    : 'border-divider text-muted hover:text-foreground'
-                "
+                size="sm"
+                :variant="config.scheduler.rss_cron.trim() === preset.value ? 'flat' : 'bordered'"
+                :color="config.scheduler.rss_cron.trim() === preset.value ? 'primary' : 'default'"
                 @click="config.scheduler.rss_cron = preset.value"
               >
                 {{ preset.label }}
-              </button>
+              </MoeButton>
               <a
                 :href="crontabGuruUrl(config.scheduler.rss_cron)"
                 target="_blank"
@@ -544,20 +540,16 @@ onUnmounted(() => {
               description="定时检查 qB 已完成种子执行保种重命名，并同步 qB 下载异常状态"
             />
             <div class="flex flex-wrap items-center gap-1.5">
-              <button
+              <MoeButton
                 v-for="preset in renameCronPresets"
                 :key="preset.value"
-                type="button"
-                class="rounded-md border px-2 py-0.5 text-[11px] transition-colors"
-                :class="
-                  config.scheduler.rename_cron.trim() === preset.value
-                    ? 'border-primary bg-primary/10 text-primary font-medium'
-                    : 'border-divider text-muted hover:text-foreground'
-                "
+                size="sm"
+                :variant="config.scheduler.rename_cron.trim() === preset.value ? 'flat' : 'bordered'"
+                :color="config.scheduler.rename_cron.trim() === preset.value ? 'primary' : 'default'"
                 @click="config.scheduler.rename_cron = preset.value"
               >
                 {{ preset.label }}
-              </button>
+              </MoeButton>
               <a
                 :href="crontabGuruUrl(config.scheduler.rename_cron)"
                 target="_blank"

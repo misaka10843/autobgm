@@ -108,3 +108,7 @@ body {
 .autobgm-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
+
+.moe-page-header:not(:has(*)) {
+  display: none;
+}

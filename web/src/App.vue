@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
-  MoeNavbar,
   MoePageFrame,
   MoeProvider,
   MoeSidebar,
@@ -12,6 +11,7 @@ import {
   type MoeNavGroup,
 } from '@moetopia/ui'
 import { useToast } from './composables/useToast'
+import AppLogo from './components/AppLogo.vue'
 import DashboardView from './views/DashboardView.vue'
 import NotificationCenter from './components/NotificationCenter.vue'
 import SubscriptionsView from './views/SubscriptionsView.vue'
@@ -132,39 +132,34 @@ onUnmounted(() => {
           >
             <template #header>
               <div class="flex items-center gap-2.5">
-                <span
-                  class="flex size-7 items-center justify-center rounded-lg bg-primary text-xs font-bold text-on-primary"
-                >
-                  AB
-                </span>
+                <AppLogo class="size-7 shrink-0" />
                 <span class="truncate text-sm font-bold leading-tight">AutoBGM</span>
               </div>
             </template>
-          </MoeSidebar>
-        </template>
 
-        <template #header>
-          <MoeNavbar
-            label="主导航"
-            brand="AutoBGM"
-            brand-href="#/dashboard"
-            :items="[]"
-            :mobile-items="navItems"
-            :active="activeView"
-            @navigate="handleNavigate"
-          >
-            <template #actions>
-              <NotificationCenter @navigate-subscriptions="goToSubscriptions" />
-              <MoeThemePicker
-                :model-value="themeMode"
-                label="切换外观主题"
-                light-label="浅色模式"
-                dark-label="深色模式"
-                system-label="跟随系统"
-                @update:model-value="updateThemeMode"
-              />
+            <template #footer="{ collapsed }">
+              <div
+                class="flex gap-2"
+                :class="collapsed ? 'flex-col items-center' : 'flex-col items-stretch'"
+              >
+                <NotificationCenter
+                  :compact="collapsed"
+                  @navigate-subscriptions="goToSubscriptions"
+                />
+                <div class="flex items-center" :class="collapsed ? 'justify-center' : 'justify-between px-1'">
+                  <span v-if="!collapsed" class="text-xs text-muted">外观主题</span>
+                  <MoeThemePicker
+                    :model-value="themeMode"
+                    label="切换外观主题"
+                    light-label="浅色模式"
+                    dark-label="深色模式"
+                    system-label="跟随系统"
+                    @update:model-value="updateThemeMode"
+                  />
+                </div>
+              </div>
             </template>
-          </MoeNavbar>
+          </MoeSidebar>
         </template>
 
         <DashboardView v-if="activeView === 'dashboard'" />

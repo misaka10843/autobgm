@@ -377,7 +377,7 @@ onMounted(() => {
           </MoeButton>
         </div>
 
-        <details class="rounded-lg border border-divider px-3 py-2 text-xs text-muted">
+        <details class="rounded-lg border border-line px-3 py-2 text-xs text-muted">
           <summary class="cursor-pointer font-medium text-primary">
             正则使用说明与常见例子
           </summary>
@@ -390,9 +390,9 @@ onMounted(() => {
           </div>
         </details>
 
-        <div class="max-h-[55vh] overflow-auto rounded-lg border border-divider">
+        <div class="max-h-[55vh] overflow-auto rounded-lg border border-line">
           <table class="w-full border-collapse text-left text-xs">
-            <thead class="sticky top-0 z-10 border-b border-divider bg-content2">
+            <thead class="sticky top-0 z-10 border-b border-line bg-surface-raised">
               <tr>
                 <th class="w-10 px-3 py-2.5">
                   <MoeCheckbox
@@ -408,7 +408,7 @@ onMounted(() => {
                 <th class="min-w-[300px] px-3 py-2.5 font-medium">手动修正操作区域</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-divider">
+            <tbody class="divide-y divide-line">
               <tr
                 v-for="item in results"
                 :key="item.full_path"
@@ -451,14 +451,14 @@ onMounted(() => {
                       type="text"
                       placeholder="1, SP..."
                       aria-label="季/目录"
-                      class="h-8 w-20 rounded-md border border-divider bg-content1 px-2 text-xs focus:border-primary focus:outline-none"
+                      class="moe-focus h-8 w-20 rounded-md border border-line bg-surface px-2 text-xs"
                     />
                     <input
                       v-model="item.manualEpisode"
                       type="text"
                       placeholder="集号(可选)"
                       aria-label="集号(可选)"
-                      class="h-8 w-24 rounded-md border border-divider bg-content1 px-2 text-xs focus:border-primary focus:outline-none"
+                      class="moe-focus h-8 w-24 rounded-md border border-line bg-surface px-2 text-xs"
                     />
                     <MoeButton size="sm" variant="flat" color="primary" @click="applyManual(item)">
                       应用修正
