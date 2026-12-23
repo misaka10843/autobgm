@@ -42,6 +42,7 @@ func newTestStore(t *testing.T, hosts []string) *config.Store {
 	cfg.Mikan.Hosts = hosts
 	cfg.QBittorrent.Category = "autobgm"
 	cfg.QBittorrent.DownloadPath = "/downloads/autobgm"
+	cfg.QBittorrent.LocalMediaPath = t.TempDir()
 	if err := store.Update(cfg); err != nil {
 		t.Fatal(err)
 	}
