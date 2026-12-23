@@ -63,6 +63,8 @@ services:
     build: .
     container_name: autobgm
     restart: unless-stopped
+    # 建议与 qBittorrent 的 PUID:PGID 保持一致（scratch 镜像不读取 PUID/PGID/UMASK）
+    # user: "1000:1000"
     environment:
       - TZ=Asia/Shanghai
     ports:
@@ -82,10 +84,20 @@ docker compose up -d
 
 默认 WebUI 地址：`http://<主机IP>:8080/`。
 
-### 路径映射说明
+### 路径映射与容器权限
 
-- `qbittorrent.media_path`：qBittorrent 容器内看到的媒体库目录路径，供 `setLocation` 使用。
-- `qbittorrent.local_media_path`：`autobgm` 容器内挂载的同一物理媒体库路径，供写入 `tvshow.nfo` 与扫描已有剧集使用。
+| 配置项 | 视角 | 说明 |
+| --- | --- | --- |
+| `qbittorrent.download_path` | qBittorrent 容器 | 临时下载目录，**必须落在 qBittorrent 实际挂载的下载卷内**（例如 qBittorrent 挂载了 `/volume1/tmp:/data/downloads`，此处应填 `/data/downloads/autobgm`，不能保留未挂载的默认值 `/downloads/autobgm`）。 |
+| `qbittorrent.media_path` | qBittorrent 容器 | 媒体库路径，供下载完成后 `setLocation` 移动使用。 |
+| `qbittorrent.local_media_path` | `autobgm` 容器 | 挂载的同一物理媒体库路径，供写入 `tvshow.nfo`、扫描已有剧集与本地库整理使用。 |
+
+**容器权限**：镜像基于 `scratch`，**不读取 `PUID` / `PGID` / `UMASK` 环境变量**。如果 qBittorrent 以非 root 用户运行（例如 `PUID=1000`、`PGID=1000`），请在 `autobgm` 服务中配置 Docker 原生 `user: "1000:1000"`，并确保宿主机 `./data` 与媒体库目录对该 UID/GID 可写；否则 `autobgm` 以 `root` 创建番剧目录与 `tvshow.nfo` 后，qBittorrent 移动文件会因目录属主为 `root` 而报 `Permission denied`。
+
+**常见排查**：
+
+- `file_open (/downloads/autobgm/...) error: Permission denied`：检查 `qbittorrent.download_path` 是否与 qBittorrent 实际挂载的下载目录一致，以及该目录对 qBittorrent 运行用户是否可写。
+- 跨磁盘移动：若 `download_path` 与 `media_path` 位于不同物理盘，qBittorrent 会实际拷贝后删除源文件，需确保目标盘剩余空间充足且权限正常。
 
 ### 数据存储
 
