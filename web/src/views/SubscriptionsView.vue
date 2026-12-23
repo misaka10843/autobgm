@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
+  MoeAlertDialog,
   MoeBadge,
   MoeButton,
   MoeCard,
@@ -62,6 +63,36 @@ const trashView = ref(false)
 const togglingId = ref<number | null>(null)
 const deletingId = ref<number | null>(null)
 const restoringId = ref<number | null>(null)
+
+const confirmOpen = ref(false)
+const confirmPending = ref(false)
+const confirmTitle = ref('')
+const confirmDesc = ref('')
+const confirmLabel = ref('确认')
+let confirmAction: (() => Promise<void>) | null = null
+
+function openConfirm(title: string, description: string, label: string, action: () => Promise<void>) {
+  confirmTitle.value = title
+  confirmDesc.value = description
+  confirmLabel.value = label
+  confirmAction = action
+  confirmOpen.value = true
+}
+
+async function runConfirm() {
+  if (!confirmAction) {
+    confirmOpen.value = false
+    return
+  }
+  confirmPending.value = true
+  try {
+    await confirmAction()
+    confirmOpen.value = false
+  } finally {
+    confirmPending.value = false
+    confirmAction = null
+  }
+}
 
 // Mikan search dialog
 const mikanDialogOpen = ref(false)
@@ -508,18 +539,24 @@ async function toggleEnabled(sub: Subscription, enabled: boolean) {
   }
 }
 
-async function deleteSub(sub: Subscription) {
-  if (!window.confirm(`确定将订阅「${sub.title}」移入回收站吗？`)) return
-  deletingId.value = sub.id
-  try {
-    await api.deleteSubscription(sub.id, false)
-    toast.success(`已移入回收站「${sub.title}」`, '可在回收站中恢复或彻底删除')
-    await loadSubscriptions()
-  } catch (err) {
-    toast.error('移入回收站失败', errorMessage(err))
-  } finally {
-    deletingId.value = null
-  }
+function deleteSub(sub: Subscription) {
+  openConfirm(
+    '移入回收站',
+    `确定将订阅「${sub.title}」移入回收站吗？移入后可在回收站恢复或彻底删除。`,
+    '移入回收站',
+    async () => {
+      deletingId.value = sub.id
+      try {
+        await api.deleteSubscription(sub.id, false)
+        toast.success(`已移入回收站「${sub.title}」`, '可在回收站中恢复或彻底删除')
+        await loadSubscriptions()
+      } catch (err) {
+        toast.error('移入回收站失败', errorMessage(err))
+      } finally {
+        deletingId.value = null
+      }
+    },
+  )
 }
 
 async function restoreSub(sub: Subscription) {
@@ -535,41 +572,45 @@ async function restoreSub(sub: Subscription) {
   }
 }
 
-async function purgeSub(sub: Subscription) {
-  if (!window.confirm(`确定彻底删除「${sub.title}」吗？\n这将同步清除该订阅关联的种子记录、活动日志与通知，无法恢复。`)) {
-    return
-  }
-  deletingId.value = sub.id
-  try {
-    await api.deleteSubscription(sub.id, true)
-    toast.success(`已彻底删除「${sub.title}」`)
-    await loadSubscriptions()
-  } catch (err) {
-    toast.error('彻底删除失败', errorMessage(err))
-  } finally {
-    deletingId.value = null
-  }
+function purgeSub(sub: Subscription) {
+  openConfirm(
+    '彻底删除订阅',
+    `确定彻底删除「${sub.title}」吗？这将同步清除该订阅关联的种子记录、活动日志与通知，无法恢复。`,
+    '彻底删除',
+    async () => {
+      deletingId.value = sub.id
+      try {
+        await api.deleteSubscription(sub.id, true)
+        toast.success(`已彻底删除「${sub.title}」`)
+        await loadSubscriptions()
+      } catch (err) {
+        toast.error('彻底删除失败', errorMessage(err))
+      } finally {
+        deletingId.value = null
+      }
+    },
+  )
 }
 
-async function emptyTrash() {
+function emptyTrash() {
   if (deletedSubscriptions.value.length === 0) return
-  if (
-    !window.confirm(
-      `确定清空回收站（共 ${deletedSubscriptions.value.length} 个订阅）吗？\n这将同步清除所有关联的种子记录、活动日志与通知，无法恢复。`,
-    )
-  ) {
-    return
-  }
-  loading.value = true
-  try {
-    const res = await api.emptySubscriptionTrash()
-    toast.success(`已清空回收站，彻底删除 ${res.deleted} 个订阅`)
-    await loadSubscriptions()
-  } catch (err) {
-    toast.error('清空回收站失败', errorMessage(err))
-  } finally {
-    loading.value = false
-  }
+  openConfirm(
+    '清空回收站',
+    `确定清空回收站（共 ${deletedSubscriptions.value.length} 个订阅）吗？这将同步清除所有关联的种子记录、活动日志与通知，无法恢复。`,
+    '确认清空',
+    async () => {
+      loading.value = true
+      try {
+        const res = await api.emptySubscriptionTrash()
+        toast.success(`已清空回收站，彻底删除 ${res.deleted} 个订阅`)
+        await loadSubscriptions()
+      } catch (err) {
+        toast.error('清空回收站失败', errorMessage(err))
+      } finally {
+        loading.value = false
+      }
+    },
+  )
 }
 
 async function runMikanSearch() {
@@ -1420,5 +1461,15 @@ onMounted(() => {
         </div>
       </template>
     </MoeDialog>
+
+    <MoeAlertDialog
+      v-model:open="confirmOpen"
+      :title="confirmTitle"
+      :description="confirmDesc"
+      :confirm-label="confirmLabel"
+      :pending="confirmPending"
+      :close-on-confirm="false"
+      @confirm="runConfirm"
+    />
   </div>
 </template>

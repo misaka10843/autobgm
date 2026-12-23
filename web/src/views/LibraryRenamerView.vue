@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   MoeAlert,
+  MoeAlertDialog,
   MoeBadge,
   MoeButton,
   MoeCard,
@@ -44,6 +45,36 @@ const previewRegex = ref('auto')
 const targetFolder = ref<LibraryFolder | null>(null)
 const results = ref<EditableDryRunItem[]>([])
 const selectedToDelete = ref<string[]>([])
+
+const confirmOpen = ref(false)
+const confirmPending = ref(false)
+const confirmTitle = ref('')
+const confirmDesc = ref('')
+const confirmLabel = ref('确认删除')
+let confirmAction: (() => Promise<void>) | null = null
+
+function openConfirm(title: string, description: string, label: string, action: () => Promise<void>) {
+  confirmTitle.value = title
+  confirmDesc.value = description
+  confirmLabel.value = label
+  confirmAction = action
+  confirmOpen.value = true
+}
+
+async function runConfirm() {
+  if (!confirmAction) {
+    confirmOpen.value = false
+    return
+  }
+  confirmPending.value = true
+  try {
+    await confirmAction()
+    confirmOpen.value = false
+  } finally {
+    confirmPending.value = false
+    confirmAction = null
+  }
+}
 
 const allSelected = computed(() => {
   return results.value.length > 0 && selectedToDelete.value.length === results.value.length
@@ -203,47 +234,51 @@ function quickToSP(item: EditableDryRunItem) {
   applyManual(item)
 }
 
-async function deleteSingleFile(item: EditableDryRunItem) {
-  if (!window.confirm(`确认物理删除源文件吗？此操作不可逆。\n文件: ${item.original_name}`)) {
-    return
-  }
-  try {
-    await api.deleteLibraryFile(item.full_path)
-    results.value = results.value.filter((r) => r.full_path !== item.full_path)
-    selectedToDelete.value = selectedToDelete.value.filter((p) => p !== item.full_path)
-    recomputeConflicts()
-    toast.success('文件已永久删除')
-  } catch (err) {
-    toast.error('删除失败', errorMessage(err))
-  }
+function deleteSingleFile(item: EditableDryRunItem) {
+  openConfirm(
+    '删除源文件',
+    `确认物理删除源文件「${item.original_name}」吗？此操作不可逆。`,
+    '永久删除',
+    async () => {
+      try {
+        await api.deleteLibraryFile(item.full_path)
+        results.value = results.value.filter((r) => r.full_path !== item.full_path)
+        selectedToDelete.value = selectedToDelete.value.filter((p) => p !== item.full_path)
+        recomputeConflicts()
+        toast.success('文件已永久删除')
+      } catch (err) {
+        toast.error('删除失败', errorMessage(err))
+      }
+    },
+  )
 }
 
-async function deleteSelectedFiles() {
+function deleteSelectedFiles() {
   if (selectedToDelete.value.length === 0) return
-  if (
-    !window.confirm(
-      `确认物理删除选中的 ${selectedToDelete.value.length} 个源文件吗？此操作不可逆。`,
-    )
-  ) {
-    return
-  }
-  previewLoading.value = true
-  try {
-    const targets = [...selectedToDelete.value]
-    const deleted = new Set<string>()
-    for (const filePath of targets) {
-      await api.deleteLibraryFile(filePath)
-      deleted.add(filePath)
-    }
-    results.value = results.value.filter((r) => !deleted.has(r.full_path))
-    selectedToDelete.value = []
-    recomputeConflicts()
-    toast.success(`已删除 ${deleted.size} 个文件`)
-  } catch (err) {
-    toast.error('部分文件删除失败', errorMessage(err))
-  } finally {
-    previewLoading.value = false
-  }
+  openConfirm(
+    '批量删除源文件',
+    `确认物理删除选中的 ${selectedToDelete.value.length} 个源文件吗？此操作不可逆。`,
+    '永久删除',
+    async () => {
+      previewLoading.value = true
+      try {
+        const targets = [...selectedToDelete.value]
+        const deleted = new Set<string>()
+        for (const filePath of targets) {
+          await api.deleteLibraryFile(filePath)
+          deleted.add(filePath)
+        }
+        results.value = results.value.filter((r) => !deleted.has(r.full_path))
+        selectedToDelete.value = []
+        recomputeConflicts()
+        toast.success(`已删除 ${deleted.size} 个文件`)
+      } catch (err) {
+        toast.error('部分文件删除失败', errorMessage(err))
+      } finally {
+        previewLoading.value = false
+      }
+    },
+  )
 }
 
 async function applyRename() {
@@ -510,5 +545,15 @@ onMounted(() => {
         </div>
       </template>
     </MoeDialog>
+
+    <MoeAlertDialog
+      v-model:open="confirmOpen"
+      :title="confirmTitle"
+      :description="confirmDesc"
+      :confirm-label="confirmLabel"
+      :pending="confirmPending"
+      :close-on-confirm="false"
+      @confirm="runConfirm"
+    />
   </div>
 </template>
