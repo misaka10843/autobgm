@@ -2,9 +2,25 @@
 
 轻量化自托管全自动追番工具，监控 AniBT、Mikan 与自定义 RSS 源，推送种子到 qBittorrent，完成后按 Jellyfin 结构保种重命名并写入精简 `tvshow.nfo`。
 
-使用 Go 编写，，内嵌 Vue 3 WebUI 与 SQLite（`modernc.org/sqlite`）。项目参考了 **[Auto_Bangumi](https://github.com/EstrellaXD/Auto_Bangumi)** 与 **[Mikan-Downloader](https://github.com/misaka10843/Mikan-Downloader)**
+使用 Go 编写，内嵌 Vue 3 WebUI 与 SQLite。项目参考了 **[Auto_Bangumi](https://github.com/EstrellaXD/Auto_Bangumi)** 与 **[Mikan-Downloader](https://github.com/misaka10843/Mikan-Downloader)**
 
 ---
+
+## 相关截图
+
+<details>
+<summary>点击查看</summary>
+    
+<img width="1889" height="911" alt="image" src="https://github.com/user-attachments/assets/7887f601-44fc-42c4-bb45-8dd7df0a47a4" />
+
+<img width="1887" height="901" alt="image" src="https://github.com/user-attachments/assets/507738d4-26d0-4e49-a46a-bd45a372bf1a" />
+
+<img width="1894" height="908" alt="image" src="https://github.com/user-attachments/assets/7eb86f31-6b23-4aef-9126-362f84540bed" />
+
+<img width="741" height="895" alt="image" src="https://github.com/user-attachments/assets/0be57fca-a5e7-41d7-9b8c-199cda660c06" />
+
+
+</details>
 
 ## 核心特性
 
