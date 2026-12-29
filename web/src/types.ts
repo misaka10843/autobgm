@@ -10,6 +10,15 @@ export interface HealthResponse {
   }
 }
 
+export interface EpisodeProgress {
+  total_episodes: number
+  downloaded_episodes: number[]
+  downloading_episodes: number[]
+  downloaded_count: number
+  max_episode: number
+  remaining_count: number
+}
+
 export interface Subscription {
   id: number
   title: string
@@ -25,6 +34,7 @@ export interface Subscription {
   episode_offset: number
   season_offset: number
   start_episode: number
+  total_episodes: number
   skip_existing: boolean
   air_weekday: number
   episode_type: EpisodeType
@@ -35,11 +45,12 @@ export interface Subscription {
   deleted_at?: string | null
   created_at?: string
   updated_at?: string
+  progress?: EpisodeProgress
 }
 
 export type SubscriptionPayload = Omit<
   Subscription,
-  'id' | 'last_item_at' | 'stale_notified_at' | 'deleted_at' | 'created_at' | 'updated_at'
+  'id' | 'last_item_at' | 'stale_notified_at' | 'deleted_at' | 'created_at' | 'updated_at' | 'progress'
 > & {
   id?: number
 }
@@ -52,6 +63,11 @@ export interface MikanSearchItem {
   subgroup_id: string
   rss_url: string
   bangumi_id: number
+  year?: string
+  air_weekday?: number
+  total_episodes?: number
+  episode_count?: number
+  latest_published_at?: string
 }
 
 export interface BangumiSubject {
@@ -60,6 +76,7 @@ export interface BangumiSubject {
   name_cn: string
   date: string
   year: string
+  total_episodes?: number
   poster_url: string
   air_weekday: number
 }

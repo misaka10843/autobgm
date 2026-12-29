@@ -26,6 +26,7 @@ import {
   Sparkles,
 } from '@lucide/vue'
 import { api } from '../api'
+import EpisodeProgressBar from '../components/EpisodeProgressBar.vue'
 import SiteButton from '../components/SiteButton.vue'
 import { useToast } from '../composables/useToast'
 import type {
@@ -146,6 +147,7 @@ const form = reactive<{
   episode_offset: number
   season_offset: number
   start_episode: number
+  total_episodes: number
   skip_existing: boolean
   air_weekday: number
   episode_type: EpisodeType
@@ -165,6 +167,7 @@ const form = reactive<{
   episode_offset: 0,
   season_offset: 0,
   start_episode: 0,
+  total_episodes: 0,
   skip_existing: true,
   air_weekday: -1,
   episode_type: 'episode',
@@ -320,6 +323,7 @@ function buildPayload(enabledOverride?: boolean): SubscriptionPayload {
     episode_offset: Number(form.episode_offset) || 0,
     season_offset: Number(form.season_offset) || 0,
     start_episode: Number(form.start_episode) || 0,
+    total_episodes: Number(form.total_episodes) || 0,
     skip_existing: form.skip_existing,
     air_weekday: form.air_weekday,
     episode_type: form.episode_type,
@@ -343,6 +347,7 @@ function resetForm() {
   form.episode_offset = 0
   form.season_offset = 0
   form.start_episode = 0
+  form.total_episodes = 0
   form.skip_existing = true
   form.air_weekday = -1
   form.episode_type = 'episode'
@@ -384,6 +389,9 @@ async function resolveMetadata(silent = false) {
     if (resolved.mikan_id && !form.mikan_id) form.mikan_id = resolved.mikan_id
     if (resolved.poster_url && !form.poster_url) form.poster_url = resolved.poster_url
     if (resolved.air_weekday >= 0) form.air_weekday = resolved.air_weekday
+    if (resolved.total_episodes > 0 && !form.total_episodes) {
+      form.total_episodes = resolved.total_episodes
+    }
     if (!silent) {
       toast.success(
         '元数据已更新',
@@ -460,6 +468,7 @@ function openEditDialog(sub: Subscription) {
   form.episode_offset = sub.episode_offset || 0
   form.season_offset = sub.season_offset || 0
   form.start_episode = sub.start_episode || 0
+  form.total_episodes = sub.total_episodes || 0
   form.skip_existing = sub.skip_existing ?? true
   form.air_weekday = typeof sub.air_weekday === 'number' ? sub.air_weekday : -1
   form.episode_type = sub.episode_type || 'episode'
@@ -523,6 +532,7 @@ async function toggleEnabled(sub: Subscription, enabled: boolean) {
       episode_offset: sub.episode_offset,
       season_offset: sub.season_offset,
       start_episode: sub.start_episode || 0,
+      total_episodes: sub.total_episodes || 0,
       skip_existing: sub.skip_existing ?? true,
       air_weekday: typeof sub.air_weekday === 'number' ? sub.air_weekday : -1,
       episode_type: sub.episode_type,
@@ -638,8 +648,10 @@ function subscribeMikanItem(item: MikanSearchItem) {
   form.subgroup = item.subgroup || ''
   form.bangumi_id = item.bangumi_id || 0
   form.poster_url = item.cover || ''
+  form.year = item.year || ''
+  form.total_episodes = item.total_episodes || 0
   form.skip_existing = true
-  form.air_weekday = -1
+  form.air_weekday = typeof item.air_weekday === 'number' ? item.air_weekday : -1
   editDialogOpen.value = true
 
   void resolveMetadata(true)
@@ -679,6 +691,9 @@ function applyBangumiSubject(subject: BangumiSubject) {
   }
   if (subject.poster_url && !form.poster_url) {
     form.poster_url = subject.poster_url
+  }
+  if (subject.total_episodes && subject.total_episodes > 0 && !form.total_episodes) {
+    form.total_episodes = subject.total_episodes
   }
   bgmResults.value = []
   toast.success(`已关联 Bangumi ID: ${subject.id}`)
@@ -945,8 +960,8 @@ onMounted(() => {
                   {{ sub.episode_type === 'movie' ? '剧场版' : `第 ${sub.season || 1} 季` }}
                 </MoeBadge>
                 <MoeBadge v-if="sub.subgroup" color="info">{{ sub.subgroup }}</MoeBadge>
-                <MoeBadge v-if="sub.start_episode > 0" color="default">
-                  已下至 E{{ sub.start_episode }}
+                <MoeBadge v-if="sub.start_episode > 0" color="default" title="自动跳过小于等于该集数的旧资源">
+                  跳过 ≤ E{{ sub.start_episode }}
                 </MoeBadge>
                 <MoeBadge v-if="sub.episode_offset" color="default">
                   集偏移 {{ sub.episode_offset > 0 ? `+${sub.episode_offset}` : sub.episode_offset }}
@@ -960,6 +975,11 @@ onMounted(() => {
                   疑似停更/完结
                 </MoeBadge>
               </div>
+
+              <EpisodeProgressBar
+                v-if="sub.episode_type !== 'movie' && sub.progress"
+                :progress="sub.progress"
+              />
 
               <p v-if="sub.last_item_at" class="text-[11px] text-muted">
                 最近更新：{{ formatTime(sub.last_item_at) }}
@@ -1171,6 +1191,9 @@ onMounted(() => {
             <p class="truncate text-sm font-semibold" :title="item.title">{{ item.title }}</p>
             <div class="mt-1 flex flex-wrap items-center gap-1.5">
               <MoeBadge v-if="item.subgroup" color="info">{{ item.subgroup }}</MoeBadge>
+              <MoeBadge v-if="item.year" color="default">{{ item.year }}</MoeBadge>
+              <MoeBadge v-if="item.total_episodes" color="secondary" variant="flat">共 {{ item.total_episodes }} 集</MoeBadge>
+              <MoeBadge v-if="item.episode_count" color="success" variant="flat">{{ item.episode_count }} 条资源</MoeBadge>
               <MoeBadge v-if="item.bangumi_id" color="primary">BGM #{{ item.bangumi_id }}</MoeBadge>
             </div>
             <p class="mt-1 truncate text-xs text-muted autobgm-mono" :title="item.rss_url">
@@ -1297,13 +1320,20 @@ onMounted(() => {
 
         <!-- Downloaded episodes & local media scan -->
         <div class="grid gap-3 rounded-xl border border-line bg-surface-raised p-3">
-          <div class="grid gap-4 sm:grid-cols-2">
+          <div class="grid gap-4 sm:grid-cols-3">
             <MoeNumberInput
               v-model="form.start_episode"
-              label="已下载至第几话"
+              label="跳过至第几话"
               :min="0"
               :max="9999"
-              description="跳过 <= 此集数的资源，0 表示不限制"
+              description="跳过 ≤ 此集数的资源，0 不限制"
+            />
+            <MoeNumberInput
+              v-model="form.total_episodes"
+              label="总集数"
+              :min="0"
+              :max="9999"
+              description="用于显示下载进度，0 为未知"
             />
             <div class="flex flex-col justify-center gap-1">
               <MoeSwitch v-model="form.skip_existing" label="跳过媒体库已有集数" />
