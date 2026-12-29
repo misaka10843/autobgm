@@ -33,17 +33,28 @@ type Subscription struct {
 	RenameRegex   string      `json:"rename_regex"`
 	EpisodeOffset int         `json:"episode_offset"`
 	SeasonOffset  int         `json:"season_offset"`
-	StartEpisode  int         `json:"start_episode"`
-	SkipExisting  bool        `json:"skip_existing"`
-	AirWeekday    int         `json:"air_weekday"`
-	EpisodeType   EpisodeType `json:"episode_type"`
-	PosterURL       string      `json:"poster_url"`
-	Enabled         bool        `json:"enabled"`
-	LastItemAt      *time.Time  `json:"last_item_at"`
-	StaleNotifiedAt *time.Time  `json:"stale_notified_at"`
-	DeletedAt       *time.Time  `json:"deleted_at"`
-	CreatedAt       time.Time   `json:"created_at"`
-	UpdatedAt       time.Time   `json:"updated_at"`
+	StartEpisode    int              `json:"start_episode"`
+	TotalEpisodes   int              `json:"total_episodes"`
+	SkipExisting    bool             `json:"skip_existing"`
+	AirWeekday      int              `json:"air_weekday"`
+	EpisodeType     EpisodeType      `json:"episode_type"`
+	PosterURL       string           `json:"poster_url"`
+	Enabled         bool             `json:"enabled"`
+	LastItemAt      *time.Time       `json:"last_item_at"`
+	StaleNotifiedAt *time.Time       `json:"stale_notified_at"`
+	DeletedAt       *time.Time       `json:"deleted_at"`
+	CreatedAt       time.Time        `json:"created_at"`
+	UpdatedAt       time.Time        `json:"updated_at"`
+	Progress        *EpisodeProgress `json:"progress,omitempty"`
+}
+
+type EpisodeProgress struct {
+	TotalEpisodes       int   `json:"total_episodes"`
+	DownloadedEpisodes  []int `json:"downloaded_episodes"`
+	DownloadingEpisodes []int `json:"downloading_episodes"`
+	DownloadedCount     int   `json:"downloaded_count"`
+	MaxEpisode          int   `json:"max_episode"`
+	RemainingCount      int   `json:"remaining_count"`
 }
 
 type TorrentRecord struct {

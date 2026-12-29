@@ -24,12 +24,12 @@ func (d *DB) CreateSubscription(ctx context.Context, sub *model.Subscription) er
 		INSERT INTO subscriptions (
 			title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
-			start_episode, skip_existing, air_weekday,
+			start_episode, total_episodes, skip_existing, air_weekday,
 			episode_type, poster_url, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sub.Title, sub.Year, sub.Season, sub.BangumiID, sub.MikanID, sub.RSSURL, sub.Subgroup,
 		sub.FilterRegex, sub.ExcludeRegex, sub.RenameRegex, sub.EpisodeOffset, sub.SeasonOffset,
-		sub.StartEpisode, boolToInt(sub.SkipExisting), sub.AirWeekday,
+		sub.StartEpisode, sub.TotalEpisodes, boolToInt(sub.SkipExisting), sub.AirWeekday,
 		string(sub.EpisodeType), sub.PosterURL, boolToInt(sub.Enabled), now, now,
 	)
 	if err != nil {
@@ -51,12 +51,12 @@ func (d *DB) UpdateSubscription(ctx context.Context, sub *model.Subscription) er
 		UPDATE subscriptions SET
 			title=?, year=?, season=?, bangumi_id=?, mikan_id=?, rss_url=?, subgroup=?,
 			filter_regex=?, exclude_regex=?, rename_regex=?, episode_offset=?, season_offset=?,
-			start_episode=?, skip_existing=?, air_weekday=?,
+			start_episode=?, total_episodes=?, skip_existing=?, air_weekday=?,
 			episode_type=?, poster_url=?, enabled=?, updated_at=?
 		WHERE id=?`,
 		sub.Title, sub.Year, sub.Season, sub.BangumiID, sub.MikanID, sub.RSSURL, sub.Subgroup,
 		sub.FilterRegex, sub.ExcludeRegex, sub.RenameRegex, sub.EpisodeOffset, sub.SeasonOffset,
-		sub.StartEpisode, boolToInt(sub.SkipExisting), sub.AirWeekday,
+		sub.StartEpisode, sub.TotalEpisodes, boolToInt(sub.SkipExisting), sub.AirWeekday,
 		string(sub.EpisodeType), sub.PosterURL, boolToInt(sub.Enabled), now, sub.ID,
 	)
 	if err != nil {
@@ -197,7 +197,7 @@ func (d *DB) GetSubscription(ctx context.Context, id int64) (*model.Subscription
 	row := d.sql.QueryRowContext(ctx, `
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
-			start_episode, skip_existing, air_weekday,
+			start_episode, total_episodes, skip_existing, air_weekday,
 			episode_type, poster_url, enabled, last_item_at, stale_notified_at, deleted_at, created_at, updated_at
 		FROM subscriptions WHERE id=?`, id)
 	sub, err := scanSubscription(row)
@@ -211,7 +211,7 @@ func (d *DB) ListSubscriptions(ctx context.Context, enabledOnly bool) ([]model.S
 	query := `
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
-			start_episode, skip_existing, air_weekday,
+			start_episode, total_episodes, skip_existing, air_weekday,
 			episode_type, poster_url, enabled, last_item_at, stale_notified_at, deleted_at, created_at, updated_at
 		FROM subscriptions WHERE deleted_at IS NULL`
 	if enabledOnly {
@@ -239,7 +239,7 @@ func (d *DB) ListDeletedSubscriptions(ctx context.Context) ([]model.Subscription
 	rows, err := d.sql.QueryContext(ctx, `
 		SELECT id, title, year, season, bangumi_id, mikan_id, rss_url, subgroup,
 			filter_regex, exclude_regex, rename_regex, episode_offset, season_offset,
-			start_episode, skip_existing, air_weekday,
+			start_episode, total_episodes, skip_existing, air_weekday,
 			episode_type, poster_url, enabled, last_item_at, stale_notified_at, deleted_at, created_at, updated_at
 		FROM subscriptions WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`)
 	if err != nil {
@@ -559,6 +559,36 @@ func (d *DB) ClearNotifications(ctx context.Context, clearAll bool) error {
 	return nil
 }
 
+type TorrentEpisodeState struct {
+	EpisodeKey string
+	Status     model.TorrentStatus
+}
+
+func (d *DB) ListSubscriptionTorrentEpisodes(ctx context.Context) (map[int64][]TorrentEpisodeState, error) {
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT subscription_id, episode_key, status
+		FROM torrents
+		WHERE status IN ('renamed', 'downloading', 'pending') AND episode_key != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("list subscription torrent episodes: %w", err)
+	}
+	defer rows.Close()
+
+	res := make(map[int64][]TorrentEpisodeState)
+	for rows.Next() {
+		var subID int64
+		var epKey, status string
+		if err := rows.Scan(&subID, &epKey, &status); err != nil {
+			return nil, err
+		}
+		res[subID] = append(res[subID], TorrentEpisodeState{
+			EpisodeKey: epKey,
+			Status:     model.TorrentStatus(status),
+		})
+	}
+	return res, rows.Err()
+}
+
 func scanSubscription(s scanner) (*model.Subscription, error) {
 	var sub model.Subscription
 	var epType string
@@ -567,7 +597,7 @@ func scanSubscription(s scanner) (*model.Subscription, error) {
 	if err := s.Scan(
 		&sub.ID, &sub.Title, &sub.Year, &sub.Season, &sub.BangumiID, &sub.MikanID, &sub.RSSURL, &sub.Subgroup,
 		&sub.FilterRegex, &sub.ExcludeRegex, &sub.RenameRegex, &sub.EpisodeOffset, &sub.SeasonOffset,
-		&sub.StartEpisode, &skipExisting, &sub.AirWeekday,
+		&sub.StartEpisode, &sub.TotalEpisodes, &skipExisting, &sub.AirWeekday,
 		&epType, &sub.PosterURL, &enabled, &lastItemAt, &staleNotifiedAt, &deletedAt, &sub.CreatedAt, &sub.UpdatedAt,
 	); err != nil {
 		return nil, err

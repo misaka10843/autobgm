@@ -29,13 +29,14 @@ var (
 )
 
 type Subject struct {
-	ID         int    `json:"id"`
-	Name       string `json:"name"`
-	NameCN     string `json:"name_cn"`
-	Date       string `json:"date"`
-	Year       string `json:"year"`
-	PosterURL  string `json:"poster_url"`
-	AirWeekday int    `json:"air_weekday"`
+	ID            int    `json:"id"`
+	Name          string `json:"name"`
+	NameCN        string `json:"name_cn"`
+	Date          string `json:"date"`
+	Year          string `json:"year"`
+	TotalEpisodes int    `json:"total_episodes"`
+	PosterURL     string `json:"poster_url"`
+	AirWeekday    int    `json:"air_weekday"`
 }
 
 type CalendarDay struct {
@@ -45,10 +46,13 @@ type CalendarDay struct {
 }
 
 type MikanDetail struct {
-	MikanID   string
-	Title     string
-	PosterURL string
-	BangumiID int
+	MikanID       string
+	Title         string
+	PosterURL     string
+	BangumiID     int
+	Year          string
+	AirWeekday    int
+	TotalEpisodes int
 }
 
 type Client struct {
@@ -72,12 +76,14 @@ type apiImages struct {
 }
 
 type apiSubject struct {
-	ID     int       `json:"id"`
-	Name   string    `json:"name"`
-	NameCN string    `json:"name_cn"`
-	Date   string    `json:"date"`
-	Image  string    `json:"image"`
-	Images apiImages `json:"images"`
+	ID            int       `json:"id"`
+	Name          string    `json:"name"`
+	NameCN        string    `json:"name_cn"`
+	Date          string    `json:"date"`
+	TotalEpisodes int       `json:"total_episodes"`
+	Eps           int       `json:"eps"`
+	Image         string    `json:"image"`
+	Images        apiImages `json:"images"`
 }
 
 func (a apiSubject) toSubject() Subject {
@@ -95,14 +101,19 @@ func (a apiSubject) toSubject() Subject {
 	if poster == "" {
 		poster = a.Image
 	}
+	totalEps := a.TotalEpisodes
+	if totalEps <= 0 {
+		totalEps = a.Eps
+	}
 	return Subject{
-		ID:         a.ID,
-		Name:       a.Name,
-		NameCN:     a.NameCN,
-		Date:       a.Date,
-		Year:       year,
-		PosterURL:  poster,
-		AirWeekday: weekdayFromDate(a.Date),
+		ID:            a.ID,
+		Name:          a.Name,
+		NameCN:        a.NameCN,
+		Date:          a.Date,
+		Year:          year,
+		TotalEpisodes: totalEps,
+		PosterURL:     poster,
+		AirWeekday:    weekdayFromDate(a.Date),
 	}
 }
 
@@ -315,6 +326,46 @@ func (c *Client) ParseMikanBangumiPage(ctx context.Context, mikanHost, mikanID s
 		return nil, err
 	}
 
+	// Prefer Mikan Public API v1; fall back to HTML page for legacy mirrors.
+	apiURL := fmt.Sprintf("%s/api/v1/bangumi/%s", host, url.PathEscape(mikanID))
+	if apiReq, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil); reqErr == nil {
+		apiReq.Header.Set("User-Agent", userAgent)
+		apiReq.Header.Set("Accept", "application/json")
+		if apiResp, doErr := httpClient.Do(apiReq); doErr == nil {
+			defer apiResp.Body.Close()
+			if apiResp.StatusCode == http.StatusOK {
+				var raw struct {
+					Title        string `json:"title"`
+					CoverURL     string `json:"coverUrl"`
+					BangumiURL   string `json:"bangumiUrl"`
+					TotalEpisode string `json:"totalEpisode"`
+					StartDate    string `json:"startDate"`
+					DayOfWeek    string `json:"dayOfWeek"`
+				}
+				if decErr := json.NewDecoder(apiResp.Body).Decode(&raw); decErr == nil {
+					year := ""
+					if len(raw.StartDate) >= 4 {
+						year = raw.StartDate[:4]
+					}
+					totalEps, _ := strconv.Atoi(strings.TrimSpace(raw.TotalEpisode))
+					detail := &MikanDetail{
+						MikanID:       mikanID,
+						Title:         strings.TrimSpace(raw.Title),
+						PosterURL:     resolveURL(host, raw.CoverURL),
+						BangumiID:     ExtractBangumiIDFromHTML(raw.BangumiURL),
+						Year:          year,
+						AirWeekday:    parseMikanWeekday(raw.DayOfWeek),
+						TotalEpisodes: totalEps,
+					}
+					slog.Info("fetched mikan api v1 bangumi detail", "mikan_id", mikanID, "bangumi_id", detail.BangumiID, "total_episodes", detail.TotalEpisodes, "proxy", proxyEnabled)
+					return detail, nil
+				}
+			} else {
+				io.Copy(io.Discard, apiResp.Body)
+			}
+		}
+	}
+
 	pageURL := fmt.Sprintf("%s/Home/Bangumi/%s", host, url.PathEscape(mikanID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
 	if err != nil {
@@ -350,13 +401,35 @@ func (c *Client) ParseMikanBangumiPage(ctx context.Context, mikanHost, mikanID s
 	posterURL := resolveURL(host, rawPoster)
 
 	detail := &MikanDetail{
-		MikanID:   mikanID,
-		Title:     title,
-		PosterURL: posterURL,
-		BangumiID: ExtractBangumiIDFromHTML(htmlContent),
+		MikanID:    mikanID,
+		Title:      title,
+		PosterURL:  posterURL,
+		BangumiID:  ExtractBangumiIDFromHTML(htmlContent),
+		AirWeekday: -1,
 	}
 	slog.Info("parsed mikan bangumi page", "mikan_id", mikanID, "bangumi_id", detail.BangumiID, "title", detail.Title, "proxy", proxyEnabled)
 	return detail, nil
+}
+
+func parseMikanWeekday(label string) int {
+	switch strings.TrimSpace(label) {
+	case "星期一":
+		return 0
+	case "星期二":
+		return 1
+	case "星期三":
+		return 2
+	case "星期四":
+		return 3
+	case "星期五":
+		return 4
+	case "星期六":
+		return 5
+	case "星期日", "星期天":
+		return 6
+	default:
+		return -1
+	}
 }
 
 func ExtractBangumiIDFromHTML(htmlContent string) int {

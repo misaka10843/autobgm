@@ -188,6 +188,10 @@ func TestParseMikanBangumiPage(t *testing.T) {
 </html>`
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/bangumi/3141" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Path != "/Home/Bangumi/3141" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
@@ -224,6 +228,10 @@ func TestParseMikanBangumiPageWithProxy(t *testing.T) {
 	proxyHit := false
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyHit = true
+		if strings.HasSuffix(r.URL.Path, "/api/v1/bangumi/1234") {
+			http.NotFound(w, r)
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/Home/Bangumi/1234") {
 			t.Errorf("unexpected proxied path %s", r.URL.Path)
 		}

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"text/template"
@@ -43,6 +45,78 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+var epKeyNumRe = regexp.MustCompile(`E(\d+)`)
+
+func buildEpisodeProgress(localMediaPath string, sub model.Subscription, states []db.TorrentEpisodeState) *model.EpisodeProgress {
+	downloaded := make(map[int]bool)
+	downloading := make(map[int]bool)
+	maxEp := 0
+
+	scan := rss.ScanLocalEpisodes(
+		localMediaPath,
+		sub.Title,
+		sub.Year,
+		sub.Season,
+		sub.SeasonOffset,
+		sub.EpisodeType,
+		sub.RenameRegex,
+	)
+	for _, ep := range scan.Episodes {
+		if ep > 0 {
+			downloaded[ep] = true
+			if ep > maxEp {
+				maxEp = ep
+			}
+		}
+	}
+
+	for _, st := range states {
+		m := epKeyNumRe.FindStringSubmatch(st.EpisodeKey)
+		if len(m) < 2 {
+			continue
+		}
+		ep, err := strconv.Atoi(m[1])
+		if err != nil || ep <= 0 {
+			continue
+		}
+		if st.Status == model.TorrentStatusRenamed {
+			downloaded[ep] = true
+			delete(downloading, ep)
+		} else if !downloaded[ep] {
+			downloading[ep] = true
+		}
+		if ep > maxEp {
+			maxEp = ep
+		}
+	}
+
+	dlList := make([]int, 0, len(downloaded))
+	for ep := range downloaded {
+		dlList = append(dlList, ep)
+	}
+	sort.Ints(dlList)
+
+	ingList := make([]int, 0, len(downloading))
+	for ep := range downloading {
+		ingList = append(ingList, ep)
+	}
+	sort.Ints(ingList)
+
+	remaining := 0
+	if sub.TotalEpisodes > 0 && sub.TotalEpisodes > len(dlList) {
+		remaining = sub.TotalEpisodes - len(dlList)
+	}
+
+	return &model.EpisodeProgress{
+		TotalEpisodes:       sub.TotalEpisodes,
+		DownloadedEpisodes:  dlList,
+		DownloadingEpisodes: ingList,
+		DownloadedCount:     len(dlList),
+		MaxEpisode:          maxEp,
+		RemainingCount:      remaining,
+	}
+}
+
 func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request) {
 	showDeleted := r.URL.Query().Get("deleted") == "1" || r.URL.Query().Get("deleted") == "true"
 	var (
@@ -60,6 +134,13 @@ func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request)
 	}
 	if list == nil {
 		list = []model.Subscription{}
+	}
+	if !showDeleted && len(list) > 0 {
+		epStates, _ := s.db.ListSubscriptionTorrentEpisodes(r.Context())
+		localMediaPath := s.store.Get().QBittorrent.LocalMediaPath
+		for i := range list {
+			list[i].Progress = buildEpisodeProgress(localMediaPath, list[i], epStates[list[i].ID])
+		}
 	}
 	writeJSON(w, http.StatusOK, list)
 }

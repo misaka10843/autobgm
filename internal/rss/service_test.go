@@ -600,3 +600,47 @@ func TestSyncAllDetectsStaleSourceOnceAndResetsOnUpdate(t *testing.T) {
 		t.Fatalf("expected StaleNotifiedAt cleared on fresh item, got %+v err=%v", gotSub, err)
 	}
 }
+
+func TestSearchMikanPublicAPIv1(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/search":
+			fmt.Fprint(w, `{"items":[{"bangumiId":4056},{"bangumiId":4056}]}`)
+		case "/api/v1/bangumi/4056":
+			fmt.Fprint(w, `{
+				"id": 4056,
+				"title": "转生就是剑 第二季",
+				"coverUrl": "/images/Bangumi/202610/sword2.jpg",
+				"bangumiUrl": "https://bgm.tv/subject/413741",
+				"totalEpisode": "12",
+				"startDate": "2026-10-07T00:00:00",
+				"dayOfWeek": "星期三",
+				"subtitleGroups": [
+					{"id": 583, "name": "ANi", "episodeCount": 12, "latestPublishedAt": "2026-12-23T18:00:00"}
+				]
+			}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	store := newTestStore(t, []string{srv.URL})
+	svc := NewService(store, nil, nil, nil, nil)
+	items, err := svc.SearchMikan(context.Background(), "转生就是剑")
+	if err != nil {
+		t.Fatalf("SearchMikan API v1 error: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(items))
+	}
+	it := items[0]
+	if it.MikanID != "4056" || it.BangumiID != 413741 || it.Year != "2026" || it.AirWeekday != 2 || it.TotalEpisodes != 12 || it.EpisodeCount != 12 {
+		t.Fatalf("unexpected MikanSearchItem: %+v", it)
+	}
+	wantRSS := srv.URL + "/RSS/Bangumi?bangumiId=4056&subgroupid=583"
+	if it.RSSURL != wantRSS {
+		t.Fatalf("expected RSS %q, got %q", wantRSS, it.RSSURL)
+	}
+}

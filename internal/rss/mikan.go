@@ -2,11 +2,13 @@ package rss
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,13 +19,18 @@ import (
 )
 
 type MikanSearchItem struct {
-	MikanID    string `json:"mikan_id"`
-	Title      string `json:"title"`
-	Cover      string `json:"cover"`
-	Subgroup   string `json:"subgroup"`
-	SubgroupID string `json:"subgroup_id"`
-	RSSURL     string `json:"rss_url"`
-	BangumiID  int    `json:"bangumi_id"`
+	MikanID           string `json:"mikan_id"`
+	Title             string `json:"title"`
+	Cover             string `json:"cover"`
+	Subgroup          string `json:"subgroup"`
+	SubgroupID        string `json:"subgroup_id"`
+	RSSURL            string `json:"rss_url"`
+	BangumiID         int    `json:"bangumi_id"`
+	Year              string `json:"year,omitempty"`
+	AirWeekday        int    `json:"air_weekday"`
+	TotalEpisodes     int    `json:"total_episodes,omitempty"`
+	EpisodeCount      int    `json:"episode_count,omitempty"`
+	LatestPublishedAt string `json:"latest_published_at,omitempty"`
 }
 
 var (
@@ -117,8 +124,160 @@ func doGet(ctx context.Context, client *http.Client, targetURL string) ([]byte, 
 	return io.ReadAll(resp.Body)
 }
 
+type mikanAPISearchResp struct {
+	Items []struct {
+		BangumiID int `json:"bangumiId"`
+	} `json:"items"`
+}
+
+type mikanAPIBangumiListResp struct {
+	Items []struct {
+		ID            int    `json:"id"`
+		Title         string `json:"title"`
+		TitleOriginal string `json:"titleOriginal"`
+		RomanTitle    string `json:"romanTitle"`
+	} `json:"items"`
+}
+
+type mikanAPIBangumiDetail struct {
+	ID             int    `json:"id"`
+	Title          string `json:"title"`
+	CoverURL       string `json:"coverUrl"`
+	BangumiURL     string `json:"bangumiUrl"`
+	TotalEpisode   string `json:"totalEpisode"`
+	StartDate      string `json:"startDate"`
+	DayOfWeek      string `json:"dayOfWeek"`
+	SubtitleGroups []struct {
+		ID                int    `json:"id"`
+		Name              string `json:"name"`
+		EpisodeCount      int    `json:"episodeCount"`
+		LatestPublishedAt string `json:"latestPublishedAt"`
+	} `json:"subtitleGroups"`
+}
+
+func parseMikanWeekday(label string) int {
+	switch strings.TrimSpace(label) {
+	case "星期一":
+		return 0
+	case "星期二":
+		return 1
+	case "星期三":
+		return 2
+	case "星期四":
+		return 3
+	case "星期五":
+		return 4
+	case "星期六":
+		return 5
+	case "星期日", "星期天":
+		return 6
+	default:
+		return -1
+	}
+}
+
 func (s *Service) SearchMikan(ctx context.Context, keyword string) ([]MikanSearchItem, error) {
 	cfg := s.store.Get().Mikan
+	results, err := searchMikanAPI(ctx, cfg, keyword)
+	if err == nil {
+		return results, nil
+	}
+	if strings.Contains(err.Error(), "HTTP 404") {
+		return searchMikanHTML(ctx, cfg, keyword)
+	}
+	return nil, err
+}
+
+func searchMikanAPI(ctx context.Context, cfg config.MikanConfig, keyword string) ([]MikanSearchItem, error) {
+	searchData, baseHost, err := fetchMikan(ctx, cfg, "/api/v1/search?q="+url.QueryEscape(keyword)+"&pageSize=50")
+	if err != nil {
+		return nil, err
+	}
+	var searchResp mikanAPISearchResp
+	if err := json.Unmarshal(searchData, &searchResp); err != nil {
+		return nil, fmt.Errorf("decode mikan api v1 search: %w", err)
+	}
+
+	seen := make(map[int]bool)
+	ids := make([]int, 0, 6)
+	for _, it := range searchResp.Items {
+		if it.BangumiID > 0 && !seen[it.BangumiID] {
+			seen[it.BangumiID] = true
+			ids = append(ids, it.BangumiID)
+			if len(ids) >= 6 {
+				break
+			}
+		}
+	}
+
+	// Some searches return torrent items without bangumiId; match current season catalog as fallback.
+	if len(ids) == 0 {
+		if listData, listHost, listErr := fetchMikan(ctx, cfg, "/api/v1/bangumi"); listErr == nil {
+			baseHost = listHost
+			var listResp mikanAPIBangumiListResp
+			if json.Unmarshal(listData, &listResp) == nil {
+				kw := strings.ToLower(strings.TrimSpace(keyword))
+				for _, b := range listResp.Items {
+					if strings.Contains(strings.ToLower(b.Title), kw) ||
+						strings.Contains(strings.ToLower(b.TitleOriginal), kw) ||
+						strings.Contains(strings.ToLower(b.RomanTitle), kw) {
+						if !seen[b.ID] {
+							seen[b.ID] = true
+							ids = append(ids, b.ID)
+							if len(ids) >= 6 {
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	results := make([]MikanSearchItem, 0)
+	for _, id := range ids {
+		detailData, host, err := fetchMikan(ctx, cfg, fmt.Sprintf("/api/v1/bangumi/%d", id))
+		if err != nil {
+			continue
+		}
+		if host != "" {
+			baseHost = host
+		}
+		var d mikanAPIBangumiDetail
+		if err := json.Unmarshal(detailData, &d); err != nil {
+			continue
+		}
+		year := ""
+		if len(d.StartDate) >= 4 {
+			year = d.StartDate[:4]
+		}
+		totalEps, _ := strconv.Atoi(strings.TrimSpace(d.TotalEpisode))
+		bgmID := bangumi.ExtractBangumiIDFromHTML(d.BangumiURL)
+		wd := parseMikanWeekday(d.DayOfWeek)
+		cover := resolveURL(baseHost, d.CoverURL)
+		mikanIDStr := strconv.Itoa(d.ID)
+		for _, g := range d.SubtitleGroups {
+			rssURL := fmt.Sprintf("%s/RSS/Bangumi?bangumiId=%d&subgroupid=%d", strings.TrimRight(baseHost, "/"), d.ID, g.ID)
+			results = append(results, MikanSearchItem{
+				MikanID:           mikanIDStr,
+				Title:             strings.TrimSpace(d.Title),
+				Cover:             cover,
+				Subgroup:          strings.TrimSpace(g.Name),
+				SubgroupID:        strconv.Itoa(g.ID),
+				RSSURL:            rssURL,
+				BangumiID:         bgmID,
+				Year:              year,
+				AirWeekday:        wd,
+				TotalEpisodes:     totalEps,
+				EpisodeCount:      g.EpisodeCount,
+				LatestPublishedAt: g.LatestPublishedAt,
+			})
+		}
+	}
+	return results, nil
+}
+
+func searchMikanHTML(ctx context.Context, cfg config.MikanConfig, keyword string) ([]MikanSearchItem, error) {
 	body, baseHost, err := fetchMikan(ctx, cfg, "/Home/Search?searchstr="+url.QueryEscape(keyword))
 	if err != nil {
 		return nil, err
@@ -224,6 +383,7 @@ func (s *Service) SearchMikan(ctx context.Context, keyword string) ([]MikanSearc
 					SubgroupID: subID,
 					RSSURL:     rssHref,
 					BangumiID:  bgmID,
+					AirWeekday: -1,
 				})
 			}
 		})

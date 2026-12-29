@@ -564,3 +564,75 @@ func TestSubscriptionRecycleBin(t *testing.T) {
 		t.Fatalf("expected deleted=1, got %+v", emptyResp)
 	}
 }
+
+func TestSubscriptionEpisodeProgress(t *testing.T) {
+	srv, store, database := newTestServer(t)
+	mediaRoot := t.TempDir()
+	cfg := store.Get()
+	cfg.QBittorrent.LocalMediaPath = mediaRoot
+	if err := store.Update(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	seasonDir := filepath.Join(mediaRoot, "ProgTest (2026)", "Season 1")
+	if err := os.MkdirAll(seasonDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"S01E01.mp4", "S01E02.mp4"} {
+		if err := os.WriteFile(filepath.Join(seasonDir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx := context.Background()
+	sub := &model.Subscription{
+		Title:         "ProgTest",
+		Year:          "2026",
+		Season:        1,
+		TotalEpisodes: 12,
+		RSSURL:        "https://example.com/rss",
+		AirWeekday:    -1,
+		Enabled:       true,
+	}
+	if err := database.CreateSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	_ = database.UpsertTorrent(ctx, &model.TorrentRecord{
+		GUID:           "p3",
+		SubscriptionID: sub.ID,
+		Title:          "ProgTest - 03",
+		TorrentURL:     "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+		EpisodeKey:     "S01E03",
+		Status:         model.TorrentStatusRenamed,
+	})
+	_ = database.UpsertTorrent(ctx, &model.TorrentRecord{
+		GUID:           "p4",
+		SubscriptionID: sub.ID,
+		Title:          "ProgTest - 04",
+		TorrentURL:     "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
+		EpisodeKey:     "S01E04",
+		Status:         model.TorrentStatusDownloading,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/subscriptions", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var subs []model.Subscription
+	if err := json.Unmarshal(rec.Body.Bytes(), &subs); err != nil {
+		t.Fatal(err)
+	}
+	if len(subs) != 1 || subs[0].Progress == nil {
+		t.Fatalf("expected 1 subscription with progress, got %+v", subs)
+	}
+	p := subs[0].Progress
+	if p.TotalEpisodes != 12 || p.DownloadedCount != 3 || p.RemainingCount != 9 || p.MaxEpisode != 4 {
+		t.Fatalf("unexpected progress counts: %+v", p)
+	}
+	if len(p.DownloadingEpisodes) != 1 || p.DownloadingEpisodes[0] != 4 {
+		t.Fatalf("unexpected downloading episodes: %+v", p.DownloadingEpisodes)
+	}
+}

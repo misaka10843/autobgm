@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 	episode_offset INTEGER NOT NULL DEFAULT 0,
 	season_offset INTEGER NOT NULL DEFAULT 0,
 	start_episode INTEGER NOT NULL DEFAULT 0,
+	total_episodes INTEGER NOT NULL DEFAULT 0,
 	skip_existing INTEGER NOT NULL DEFAULT 1,
 	air_weekday INTEGER NOT NULL DEFAULT -1,
 	episode_type TEXT NOT NULL DEFAULT 'episode',
@@ -115,6 +116,7 @@ func migrateColumns(ctx context.Context, conn *sql.DB) error {
 	}{
 		"subscriptions": {
 			{"start_episode", `ALTER TABLE subscriptions ADD COLUMN start_episode INTEGER NOT NULL DEFAULT 0`},
+			{"total_episodes", `ALTER TABLE subscriptions ADD COLUMN total_episodes INTEGER NOT NULL DEFAULT 0`},
 			{"skip_existing", `ALTER TABLE subscriptions ADD COLUMN skip_existing INTEGER NOT NULL DEFAULT 1`},
 			{"air_weekday", `ALTER TABLE subscriptions ADD COLUMN air_weekday INTEGER NOT NULL DEFAULT -1`},
 			{"last_item_at", `ALTER TABLE subscriptions ADD COLUMN last_item_at DATETIME`},

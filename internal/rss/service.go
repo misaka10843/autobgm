@@ -101,7 +101,7 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 		sub.MikanID = ExtractMikanIDFromRSS(sub.RSSURL)
 	}
 	mikanCfg := s.store.Get().Mikan
-	if sub.MikanID != "" && (sub.BangumiID == 0 || sub.Title == "" || sub.PosterURL == "") {
+	if sub.MikanID != "" && (sub.BangumiID == 0 || sub.Title == "" || sub.PosterURL == "" || sub.Year == "" || sub.TotalEpisodes == 0) {
 		host := "https://mikanani.me"
 		if len(mikanCfg.Hosts) > 0 {
 			host = mikanCfg.Hosts[0]
@@ -118,10 +118,19 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 			if sub.BangumiID == 0 && detail.BangumiID > 0 {
 				sub.BangumiID = detail.BangumiID
 			}
+			if sub.Year == "" && detail.Year != "" {
+				sub.Year = detail.Year
+			}
+			if sub.AirWeekday < 0 && detail.AirWeekday >= 0 {
+				sub.AirWeekday = detail.AirWeekday
+			}
+			if sub.TotalEpisodes == 0 && detail.TotalEpisodes > 0 {
+				sub.TotalEpisodes = detail.TotalEpisodes
+			}
 		}
 	}
 
-	if sub.BangumiID > 0 && (sub.Year == "" || sub.Title == "" || sub.PosterURL == "" || sub.AirWeekday < 0) {
+	if sub.BangumiID > 0 && (sub.Year == "" || sub.Title == "" || sub.PosterURL == "" || sub.AirWeekday < 0 || sub.TotalEpisodes == 0) {
 		if subj, err := s.bgm.GetSubject(ctx, sub.BangumiID); err != nil {
 			slog.Warn("resolve bangumi subject failed", "bangumi_id", sub.BangumiID, "err", err)
 		} else {
@@ -137,6 +146,9 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 			if sub.AirWeekday < 0 && subj.AirWeekday >= 0 {
 				sub.AirWeekday = subj.AirWeekday
 			}
+			if sub.TotalEpisodes == 0 && subj.TotalEpisodes > 0 {
+				sub.TotalEpisodes = subj.TotalEpisodes
+			}
 		}
 	} else if sub.BangumiID == 0 && sub.Title != "" {
 		if subjects, err := s.bgm.SearchSubjects(ctx, sub.Title, 3); err != nil {
@@ -151,6 +163,9 @@ func (s *Service) ResolveSubscriptionMetadata(ctx context.Context, sub *model.Su
 			}
 			if sub.AirWeekday < 0 && subjects[0].AirWeekday >= 0 {
 				sub.AirWeekday = subjects[0].AirWeekday
+			}
+			if sub.TotalEpisodes == 0 && subjects[0].TotalEpisodes > 0 {
+				sub.TotalEpisodes = subjects[0].TotalEpisodes
 			}
 		}
 	}
