@@ -942,13 +942,20 @@ onMounted(() => {
           </div>
 
           <div class="flex min-w-0 flex-1 flex-col justify-between gap-3">
-            <div class="grid gap-1.5">
-              <div class="flex items-start justify-between gap-2">
-                <h3 class="truncate text-base font-semibold" :title="sub.title">{{ sub.title }}</h3>
-                <MoeBadge v-if="sub.bangumi_id" color="primary" variant="flat">
+            <div class="grid min-w-0 gap-1.5">
+              <div class="flex min-w-0 items-start justify-between gap-2">
+                <h3 class="min-w-0 truncate text-base font-semibold" :title="sub.title">{{ sub.title }}</h3>
+                <MoeBadge
+                  v-if="sub.bangumi_id"
+                  color="primary"
+                  variant="flat"
+                  class="shrink-0 whitespace-nowrap"
+                >
                   BGM #{{ sub.bangumi_id }}
                 </MoeBadge>
-                <MoeBadge v-else color="warning" variant="flat">未关联 BGM</MoeBadge>
+                <MoeBadge v-else color="warning" variant="flat" class="shrink-0 whitespace-nowrap">
+                  未关联 BGM
+                </MoeBadge>
               </div>
 
               <div class="flex flex-wrap items-center gap-1.5 text-xs">

@@ -101,9 +101,9 @@ func (a apiSubject) toSubject() Subject {
 	if poster == "" {
 		poster = a.Image
 	}
-	totalEps := a.TotalEpisodes
+	totalEps := a.Eps
 	if totalEps <= 0 {
-		totalEps = a.Eps
+		totalEps = a.TotalEpisodes
 	}
 	return Subject{
 		ID:            a.ID,

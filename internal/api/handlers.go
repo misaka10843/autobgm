@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
@@ -136,6 +137,36 @@ func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request)
 		list = []model.Subscription{}
 	}
 	if !showDeleted && len(list) > 0 {
+		if s.bgm != nil {
+			var missing []int
+			for i := range list {
+				if list[i].TotalEpisodes == 0 && list[i].BangumiID > 0 && list[i].EpisodeType != model.EpisodeTypeMovie {
+					missing = append(missing, i)
+					if len(missing) >= 8 {
+						break
+					}
+				}
+			}
+			if len(missing) > 0 {
+				bgCtx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+				var wg sync.WaitGroup
+				for _, idx := range missing {
+					wg.Add(1)
+					go func(i int) {
+						defer wg.Done()
+						subj, err := s.bgm.GetSubject(bgCtx, list[i].BangumiID)
+						if err != nil || subj.TotalEpisodes <= 0 {
+							return
+						}
+						list[i].TotalEpisodes = subj.TotalEpisodes
+						_ = s.db.UpdateSubscriptionTotalEpisodes(bgCtx, list[i].ID, subj.TotalEpisodes)
+					}(idx)
+				}
+				wg.Wait()
+				cancel()
+			}
+		}
+
 		epStates, _ := s.db.ListSubscriptionTorrentEpisodes(r.Context())
 		localMediaPath := s.store.Get().QBittorrent.LocalMediaPath
 		for i := range list {

@@ -52,13 +52,37 @@ const isComplete = computed(() => {
 </script>
 
 <template>
-  <div v-if="displayTotal > 0 || progress.downloaded_count > 0" class="flex items-center gap-2.5">
-    <div v-if="useSegments" class="flex min-w-0 flex-1 items-center gap-1">
+  <div v-if="displayTotal > 0 || progress.downloaded_count > 0" class="grid min-w-0 gap-1.5">
+    <div class="flex min-w-0 items-center justify-between gap-2 text-[11px] tabular-nums">
+      <div class="flex min-w-0 items-center gap-1.5 truncate">
+        <span class="text-muted">
+          {{ progress.max_episode > 0 ? `已下至 E${progress.max_episode}` : '暂未下载' }}
+        </span>
+        <span v-if="progress.downloading_episodes?.length" class="text-primary">
+          ↓{{ progress.downloading_episodes.length }}
+        </span>
+      </div>
+
+      <div class="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+        <template v-if="progress.total_episodes > 0">
+          <span class="font-semibold" :class="isComplete ? 'text-emerald-500' : 'text-foreground'">
+            {{ progress.downloaded_count }} / {{ progress.total_episodes }}
+          </span>
+          <span v-if="isComplete" class="text-emerald-500">已集齐</span>
+          <span v-else class="text-muted">剩 {{ progress.remaining_count }} 集</span>
+        </template>
+        <template v-else>
+          <span class="font-semibold text-foreground">已下 {{ progress.downloaded_count }} 集</span>
+        </template>
+      </div>
+    </div>
+
+    <div v-if="useSegments" class="flex w-full min-w-0 items-center gap-[3px]">
       <span
         v-for="seg in segments"
         :key="seg.ep"
         :title="seg.title"
-        class="h-2 min-w-[5px] flex-1 rounded-full transition-colors"
+        class="h-2 min-w-0 flex-1 rounded-full transition-colors"
         :class="
           seg.state === 'done'
             ? 'bg-emerald-400'
@@ -68,31 +92,12 @@ const isComplete = computed(() => {
         "
       />
     </div>
-    <div v-else class="flex h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-line/70">
+    <div v-else class="flex h-2 w-full min-w-0 overflow-hidden rounded-full bg-line/70">
       <div class="h-full bg-emerald-400 transition-all" :style="{ width: `${donePercent}%` }" />
       <div
         class="h-full bg-primary/80 transition-all"
         :style="{ width: `${downloadingPercent}%` }"
       />
-    </div>
-
-    <div class="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
-      <template v-if="progress.total_episodes > 0">
-        <span class="font-semibold" :class="isComplete ? 'text-emerald-500' : 'text-foreground'">
-          {{ progress.downloaded_count }} / {{ progress.total_episodes }}
-        </span>
-        <span v-if="isComplete" class="text-emerald-500">已集齐</span>
-        <span v-else class="text-muted">剩 {{ progress.remaining_count }}</span>
-      </template>
-      <template v-else>
-        <span class="font-semibold text-foreground">已下 {{ progress.downloaded_count }} 集</span>
-      </template>
-      <span
-        v-if="progress.downloading_episodes?.length"
-        class="text-primary"
-      >
-        ↓{{ progress.downloading_episodes.length }}
-      </span>
     </div>
   </div>
 </template>

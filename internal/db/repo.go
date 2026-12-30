@@ -454,6 +454,14 @@ func (d *DB) UpdateSubscriptionFeedStatus(ctx context.Context, id int64, lastIte
 	return nil
 }
 
+func (d *DB) UpdateSubscriptionTotalEpisodes(ctx context.Context, id int64, totalEpisodes int) error {
+	_, err := d.sql.ExecContext(ctx, `UPDATE subscriptions SET total_episodes=? WHERE id=?`, totalEpisodes, id)
+	if err != nil {
+		return fmt.Errorf("update subscription %d total episodes: %w", id, err)
+	}
+	return nil
+}
+
 func (d *DB) AddNotification(ctx context.Context, level, category, title, message string, subscriptionID int64) error {
 	if level == "" {
 		level = "info"

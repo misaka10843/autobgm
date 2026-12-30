@@ -364,6 +364,15 @@ func (s *Service) syncSubscription(ctx context.Context, sub model.Subscription) 
 		}
 	}
 
+	if sub.TotalEpisodes == 0 && sub.BangumiID > 0 && s.bgm != nil {
+		if subj, err := s.bgm.GetSubject(ctx, sub.BangumiID); err == nil && subj.TotalEpisodes > 0 {
+			sub.TotalEpisodes = subj.TotalEpisodes
+			if err := s.db.UpdateSubscriptionTotalEpisodes(ctx, sub.ID, subj.TotalEpisodes); err != nil {
+				slog.Warn("update subscription total episodes failed", "sub_id", sub.ID, "err", err)
+			}
+		}
+	}
+
 	subTag := "autobgm:sub:" + strconv.FormatInt(sub.ID, 10)
 	for _, item := range feed.Items {
 		guid := strings.TrimSpace(item.GUID)
